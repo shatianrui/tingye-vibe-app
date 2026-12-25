@@ -29,7 +29,7 @@ FILES = {"library": "library.json", "notes": "notes.json", "sessions": "sessions
 BACKUP_FORMAT = "tingye-backup-v1"
 SEARCH_LIMIT = 200  # tingye 口径：全书前 200 处命中
 
-app = FastAPI(title="听页·阅读知识库", version="1.1.0")
+app = FastAPI(title="听页·阅读知识库", version="1.2.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
@@ -157,7 +157,7 @@ class ListenPosIn(BaseModel):
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "app": "tingye-vibe-app", "version": "1.1.0", "time": _now()}
+    return {"ok": True, "app": "tingye-vibe-app", "version": "1.2.0", "time": _now()}
 
 
 @app.get("/api/books")
@@ -413,6 +413,27 @@ def _stats_core():
         streak += 1
         d -= timedelta(days=1)
     return done, today, pd, streak
+
+
+@app.get("/api/sessions")
+def list_sessions(limit: int = 30):
+    """逐次阅读记录（ tingye「阅读足迹 · 逐次记录」口径）：只含已结束会话，最近在前。"""
+    done = [s for s in _load("sessions")["sessions"] if s.get("end")]
+    done.sort(key=lambda s: s["end"], reverse=True)
+    return {"count": len(done), "sessions": done[: max(1, limit)]}
+
+
+@app.get("/api/stats/export")
+def stats_export():
+    """导出阅读足迹逐次记录（Markdown）。"""
+    done, today, pd, streak = _stats_core()
+    done.sort(key=lambda s: s["end"], reverse=True)
+    lines = ["# 阅读足迹 · 逐次记录", "",
+             f"累计 {sum(s['minutes'] for s in done)} 分钟 · 连续 {streak} 天 · {len(done)} 次", ""]
+    for s in done:
+        start = s["start"][:16].replace("T", " ")
+        lines.append(f"- **{s['bookTitle']}** · {start} · {s['minutes']} 分钟")
+    return {"markdown": "\n".join(lines).strip() + "\n", "count": len(done)}
 
 
 @app.get("/api/stats")

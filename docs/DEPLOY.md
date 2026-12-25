@@ -59,7 +59,7 @@ vibe plugin install https://github.com/shatianrui/tingye-vibe-app#plugin/tingye-
 
 - 新 app id `01a2abcb-d93a-760c-8f9a-d4982ffd9e3b`，URL https://a3767222-tingye-app-production-89e28c45-d370-4aa5-80c7-de46b98f.apps.mistral.run/ ，catalog entry `01a2abcf-1117-744b-b272-315f432062d3`
 - 新增：导入 TXT/EPUB（服务端解析章节正文）、阅读器（8 纸色/字号/行距/目录）、书内搜索（200 上限）、听书（Web Speech 逐句跟读/倍速/睡眠定时/迷你播放器/读听分离）、备份快照导出恢复、每日目标、月历统计、隐藏书籍、深色模式完整 tokens
-- 插件 tingye-reader 同步 v1.1.0（import-book / chapter / search / backup-export|import / set-goal / hide）
+- 插件 tingye-reader 同步 v1.2.0（import-book / chapter / search / backup-export|import / set-goal / hide；API 新增 GET /api/sessions、GET /api/stats/export）
 
 ## 可见性（visibility）说明（2026-12-25）
 
