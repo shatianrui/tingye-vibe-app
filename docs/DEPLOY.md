@@ -48,9 +48,15 @@ vibe plugin install https://github.com/shatianrui/tingye-vibe-app#plugin/tingye-
 
 通过 GitHub Codespace + Mistral CLI v0.26.1 完成（Windows 本机无 CLI，用 Codespace 跑 linux 二进制；`mistral login --insecure-storage` + SSH 隧道转发 OAuth 回调）：
 
-- **App**：`tingye-app`（id `01a2abba-f90a-75ef-885e-bf595fca0e63`），组织 RUIXINFOOD / Default Workspace
-- **线上地址**：https://a3767222-tingye-app-production-89e28c45-d370-4aa5-80c7-e3a1f72a.apps.mistral.run/
-- **Studio**：https://console.mistral.ai/apps/01a2abba-f90a-75ef-885e-bf595fca0e63
-- **Published to Vibe**：catalog entry `01a2abbc-8105-7111-9b78-a269b507aa0d`，visibility = workspace —— 在 Vibe Work（chat.mistral.ai）登录同一账号即可在应用目录看到「tingye-app」
+- **App**：`tingye-app`（id `01a2abcb-d93a-760c-8f9a-d4982ffd9e3b`），组织 RUIXINFOOD / Default Workspace
+- **线上地址**：https://a3767222-tingye-app-production-89e28c45-d370-4aa5-80c7-de46b98f.apps.mistral.run/
+- **Studio**：https://console.mistral.ai/apps/01a2abcb-d93a-760c-8f9a-d4982ffd9e3b
+- **Published to Vibe**：catalog entry `01a2abcf-1117-744b-b272-315f432062d3`，visibility = workspace —— 在 Vibe Work（chat.mistral.ai）登录同一账号即可在应用目录看到「tingye-app」
 - 部署方式：`mistral deploy --from-disk`（最小 capabilities：base/core + backend/fastapi + deployment/apps，单 api 模块同时伺服 / 静态暖纸前端与 /api/* 后端）
 - 网关默认要求登录会话（session_expired 即服务正常、需登录访问）
+
+## v1.1（2026-12-25，对照 tingye-ios 修复完善）
+
+- 新 app id `01a2abcb-d93a-760c-8f9a-d4982ffd9e3b`，URL https://a3767222-tingye-app-production-89e28c45-d370-4aa5-80c7-de46b98f.apps.mistral.run/ ，catalog entry `01a2abcf-1117-744b-b272-315f432062d3`
+- 新增：导入 TXT/EPUB（服务端解析章节正文）、阅读器（8 纸色/字号/行距/目录）、书内搜索（200 上限）、听书（Web Speech 逐句跟读/倍速/睡眠定时/迷你播放器/读听分离）、备份快照导出恢复、每日目标、月历统计、隐藏书籍、深色模式完整 tokens
+- 插件 tingye-reader 同步 v1.1.0（import-book / chapter / search / backup-export|import / set-goal / hide）

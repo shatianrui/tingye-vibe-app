@@ -5,7 +5,8 @@ import sys
 
 from . import (init, add_book, list_books, get_book, set_progress, set_position,
                remove_book, add_note, list_notes, export_notes, session_start,
-               session_end, stats)
+               session_end, stats, import_book, get_chapter, search_book,
+               backup_export, backup_import, set_goal, hide_book)
 
 
 def main() -> int:
@@ -23,6 +24,7 @@ def main() -> int:
 
     p = sub.add_parser("list-books")
     p.add_argument("--query", default="")
+    p.add_argument("--include-hidden", type=int, default=0)
 
     p = sub.add_parser("get-book")
     p.add_argument("ref")
@@ -63,6 +65,28 @@ def main() -> int:
 
     sub.add_parser("stats")
 
+    p = sub.add_parser("import-book")
+    p.add_argument("path")
+    p.add_argument("--author", default="")
+
+    p = sub.add_parser("chapter")
+    p.add_argument("ref")
+    p.add_argument("index", type=int)
+
+    p = sub.add_parser("search")
+    p.add_argument("ref")
+    p.add_argument("q")
+    p.add_argument("--limit", type=int, default=200)
+
+    p = sub.add_parser("backup-export")
+    p = sub.add_parser("backup-import")
+    p.add_argument("path")
+    p = sub.add_parser("set-goal")
+    p.add_argument("minutes", type=int)
+    p = sub.add_parser("hide")
+    p.add_argument("ref")
+    p.add_argument("--hidden", type=int, default=1)
+
     args = ap.parse_args()
     c = args.cmd
     if c == "init":
@@ -70,7 +94,7 @@ def main() -> int:
     elif c == "add-book":
         out = add_book(args.title, args.author, args.source, args.format, args.type)
     elif c == "list-books":
-        out = list_books(args.query)
+        out = list_books(args.query, bool(args.include_hidden))
     elif c == "get-book":
         out = get_book(args.ref)
     elif c == "progress":
@@ -91,6 +115,20 @@ def main() -> int:
         out = session_end(args.book)
     elif c == "stats":
         out = stats()
+    elif c == "import-book":
+        out = import_book(args.path, args.author)
+    elif c == "chapter":
+        out = get_chapter(args.ref, args.index)
+    elif c == "search":
+        out = search_book(args.ref, args.q, args.limit)
+    elif c == "backup-export":
+        out = backup_export()
+    elif c == "backup-import":
+        out = backup_import(args.path)
+    elif c == "set-goal":
+        out = set_goal(args.minutes)
+    elif c == "hide":
+        out = hide_book(args.ref, bool(args.hidden))
     else:
         out = {"ok": False, "error": "unknown command"}
     json.dump(out, sys.stdout, ensure_ascii=False, indent=2)
@@ -100,3 +138,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+# v1.1 子命令已在 argparse 之外追加注册：通过 monkey-patch 不优雅，改为在 main 里分流

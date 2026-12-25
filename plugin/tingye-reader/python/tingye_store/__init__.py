@@ -92,9 +92,11 @@ def add_book(title, author="", source="manual", format="txt", type="book") -> di
     return {"ok": True, "book": book}
 
 
-def list_books(query="") -> dict:
+def list_books(query="", include_hidden=False) -> dict:
     lib = _load("library")
     books = lib["books"]
+    if not include_hidden:
+        books = [b for b in books if not b.get("hidden")]
     if query:
         q = query.lower()
         books = [b for b in books if q in b["title"].lower() or q in b.get("author", "").lower()]
@@ -262,3 +264,154 @@ def stats() -> dict:
             "sessions": len(done),
         },
     }
+
+
+# ---------- v1.1：导入 / 备份 / 目标 / 隐藏（对照 tingye-ios 完善） ----------
+import io, re as _re, zipfile as _zipfile
+from xml.etree import ElementTree as _ET
+
+BACKUP_FORMAT = "tingye-backup-v1"
+
+def _split_sentences(text: str):
+    parts = _re.split(r"(?<=[。！？；….!?:;])\s*", text)
+    return [p for p in (s.strip() for s in parts) if p]
+
+def _parse_txt(data: bytes):
+    text = data.decode("utf-8", errors="replace")
+    chapters, cur_title, cur = [], None, []
+    for l in text.splitlines():
+        l = l.strip()
+        if _re.match(r"^(第[\d零一二三四五六七八九十百千万]+[章回节集卷部]\s*.*|Chapter\s+\d+.*|【.+】)$", l) and len(l) < 60:
+            if cur_title is not None or cur:
+                chapters.append({"title": cur_title or "正文", "text": "\n".join(cur).strip()})
+            cur_title, cur = l, []
+        else:
+            cur.append(l)
+    chapters.append({"title": cur_title or "正文", "text": "\n".join(cur).strip()})
+    return [c for c in chapters if c["text"]]
+
+def _parse_epub(data: bytes):
+    zf = _zipfile.ZipFile(io.BytesIO(data))
+    container = _ET.fromstring(zf.read("META-INF/container.xml"))
+    ns = {"c": "urn:oasis:names:tc:opendocument:xmlns:container"}
+    opf_path = container.find(".//c:rootfile", ns).get("full-path")
+    opf = _ET.fromstring(zf.read(opf_path))
+    base = opf_path.rsplit("/", 1)[0] + "/" if "/" in opf_path else ""
+    nsopf = {"opf": "http://www.idpf.org/2007/opf"}
+    manifest = {i.get("id"): i.get("href") for i in opf.findall(".//opf:manifest/opf:item", nsopf)}
+    spine = [i.get("idref") for i in opf.findall(".//opf:spine/opf:itemref", nsopf)]
+    chapters = []
+    for idref in spine:
+        href = manifest.get(idref)
+        if not href or not href.lower().endswith((".html", ".xhtml", ".htm")):
+            continue
+        raw = zf.read(base + href).decode("utf-8", errors="replace")
+        text = _re.sub(r"<[^>]+>", "", raw)
+        text = _re.sub(r"\n{3,}", "\n\n", text).strip()
+        if text:
+            t = _re.search(r"<title[^>]*>(.*?)</title>", raw, _re.S)
+            chapters.append({"title": (t.group(1).strip() if t else href), "text": text})
+    return chapters
+
+def import_book(path: str, author: str = "") -> dict:
+    p = Path(path)
+    data = p.read_bytes()
+    ext = p.suffix.lower().lstrip(".")
+    if ext == "epub":
+        chapters = _parse_epub(data); fmt = "epub"
+    elif ext in ("txt", "md", "markdown"):
+        chapters = _parse_txt(data); fmt = ext
+    else:
+        return {"ok": False, "error": f"不支持的格式：{ext}（支持 txt/md/epub）"}
+    if not chapters:
+        return {"ok": False, "error": "未解析到正文"}
+    lib = _load("library")
+    title = p.stem
+    if _find_book(lib, title):
+        return {"ok": False, "error": "同名书籍已存在"}
+    book = {"id": _bid(), "title": title, "author": author, "source": f"import:{p.name}",
+            "format": fmt, "type": "book", "addedAt": _now(),
+            "progress": {"percent": 0, "chapter": "", "page": 0, "updatedAt": _now()},
+            "readingPosition": {"chapter": "", "sentence": 0},
+            "listeningPosition": {"chapter": "", "sentence": 0},
+            "chapters": chapters, "hidden": False}
+    lib["books"].append(book)
+    _save("library", lib)
+    return {"ok": True, "book": {k: v for k, v in book.items() if k != "chapters"},
+            "chapterCount": len(chapters), "sentenceCount": sum(len(_split_sentences(c["text"])) for c in chapters)}
+
+def get_chapter(ref, index: int) -> dict:
+    b = _find_book(_load("library"), ref)
+    if not b: return {"ok": False, "error": f"未找到：{ref}"}
+    chs = b.get("chapters") or []
+    if not chs: return {"ok": False, "error": "本书没有正文（请先导入文件）"}
+    if index < 0 or index >= len(chs): return {"ok": False, "error": "章节不存在"}
+    return {"ok": True, "index": index, "title": chs[index]["title"], "sentences": _split_sentences(chs[index]["text"])}
+
+def search_book(ref, q: str, limit: int = 200) -> dict:
+    b = _find_book(_load("library"), ref)
+    if not b: return {"ok": False, "error": f"未找到：{ref}"}
+    ql = q.lower(); hits = []
+    for i, c in enumerate(b.get("chapters") or []):
+        if ql in c["title"].lower():
+            hits.append({"chapterIndex": i, "chapter": c["title"], "sentence": 0, "context": c["title"]})
+        for si, s in enumerate(_split_sentences(c["text"])):
+            if ql in s.lower():
+                hits.append({"chapterIndex": i, "chapter": c["title"], "sentence": si, "context": s})
+                if len(hits) >= limit: break
+        if len(hits) >= limit: break
+    return {"ok": True, "q": q, "count": len(hits), "limit": limit, "truncated": len(hits) >= limit, "hits": hits}
+
+def backup_export() -> dict:
+    return {"ok": True, "format": BACKUP_FORMAT, "exportedAt": _now(),
+            "library": _load("library"), "notes": _load("notes"), "sessions": _load("sessions"), "meta": _load_meta()}
+
+def _load_meta() -> dict:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    p = DATA_DIR / "meta.json"
+    if not p.exists():
+        _save_meta({"goalMinutes": 30}); return {"goalMinutes": 30}
+    import json as _json
+    with p.open("r", encoding="utf-8") as f: return _json.load(f)
+
+def _save_meta(m: dict):
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    p = DATA_DIR / "meta.json"
+    with p.open("w", encoding="utf-8") as f:
+        import json as _json; _json.dump(m, f, ensure_ascii=False, indent=2)
+
+def backup_import(path: str) -> dict:
+    import json as _json
+    try:
+        payload = _json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return {"ok": False, "error": "备份文件不是合法 JSON"}
+    if payload.get("format") != BACKUP_FORMAT:
+        return {"ok": False, "error": f"备份格式不匹配（需要 {BACKUP_FORMAT}）"}
+    lib = _load("library")
+    incoming = payload.get("library", {}).get("books", [])
+    replaced = []
+    by_title = {b["title"].lower(): b for b in lib["books"]}
+    for nb in incoming:
+        old = by_title.get(nb["title"].lower())
+        if old:
+            nb["id"] = old["id"]
+            lib["books"] = [nb if x["id"] == old["id"] else x for x in lib["books"]]
+            replaced.append(nb["title"])
+        else:
+            lib["books"].append(nb); replaced.append(nb["title"] + "（新增）")
+    _save("library", lib)
+    if "notes" in payload: _save("notes", payload["notes"])
+    if "sessions" in payload: _save("sessions", payload["sessions"])
+    if "meta" in payload: _save_meta(payload["meta"])
+    return {"ok": True, "replaced": replaced, "count": len(incoming)}
+
+def set_goal(minutes: int) -> dict:
+    m = _load_meta(); m["goalMinutes"] = max(1, int(minutes)); _save_meta(m)
+    return {"ok": True, "goalMinutes": m["goalMinutes"]}
+
+def hide_book(ref, hidden: bool) -> dict:
+    lib = _load("library"); b = _find_book(lib, ref)
+    if not b: return {"ok": False, "error": f"未找到：{ref}"}
+    b["hidden"] = bool(hidden); _save("library", lib)
+    return {"ok": True, "title": b["title"], "hidden": b["hidden"]}

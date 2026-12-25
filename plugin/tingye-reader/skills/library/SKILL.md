@@ -12,10 +12,17 @@ description: 管理听页书库：添加书籍、搜索、更新阅读进度（�
 ```bash
 python -m tingye_store init
 python -m tingye_store add-book --title "书名" --author "作者" --source "来源" --format txt --type book
+python -m tingye_store import-book /path/to/书.epub --author "作者"   # v1.1：导入 TXT/MD/EPUB，服务端同款解析，得章节正文
 python -m tingye_store list-books [--query 关键词]
 python -m tingye_store get-book "书名或ID"
+python -m tingye_store chapter "书名" 0          # v1.1：第 0 章正文（按句切分，章+句位置协议）
+python -m tingye_store search "书名" 关键词       # v1.1：书内搜索，上限 200 命中（tingye 口径）
 python -m tingye_store progress "书名" --percent 42 --chapter "第三章" --page 128
 python -m tingye_store position "书名" --mode read --chapter "第三章" --sentence 12   # mode: read=阅读位置 / listen=听书位置，二者独立
+python -m tingye_store hide "书名" --hidden 1     # v1.1：隐藏书籍（列表默认不显示）
+python -m tingye_store backup-export             # v1.1：导出整库快照 JSON（format=tingye-backup-v1）
+python -m tingye_store backup-import 快照.json    # v1.1：恢复，校验格式，只替换同名书籍
+python -m tingye_store set-goal 45               # v1.1：每日阅读目标（分钟）
 python -m tingye_store remove-book "书名"    # 删除会一并清理该书摘记，先向用户确认
 ```
 

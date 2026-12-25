@@ -6,7 +6,7 @@
 |---|---|---|
 | **Mistral Vibe 插件** | 书库/摘记/阅读统计 skills + 暖纸设计系统 knowledge | 复制 `plugin/tingye-reader/` 到 `~/.vibe/plugins/`，或 `vibe plugin install <本仓库 git 地址>` |
 | **Web App（GitHub Pages）** | 暖纸风格四屏 UI，开箱即用 | `https://shatianrui.github.io/tingye-vibe-app/` |
-| **Mistral Studio App（已 publish 到 Vibe 目录）✅** | 全栈 app（FastAPI 同时伺服暖纸前端 + `/api/*`），已部署并发布到 Vibe App Catalog（entry `01a2abbc-8105-7111-9b78-a269b507aa0d`，workspace 可见） | https://a3767222-tingye-app-production-89e28c45-d370-4aa5-80c7-e3a1f72a.apps.mistral.run/ （登录后访问），Vibe Work 应用目录可见，详见 `docs/DEPLOY.md` |
+| **Mistral Studio App（已 publish 到 Vibe 目录）✅** | 全栈 app（FastAPI 同时伺服暖纸前端 + `/api/*`），已部署并发布到 Vibe App Catalog（entry `01a2abcf-1117-744b-b272-315f432062d3`，workspace 可见） | https://a3767222-tingye-app-production-89e28c45-d370-4aa5-80c7-de46b98f.apps.mistral.run/ （登录后访问），Vibe Work 应用目录可见，详见 `docs/DEPLOY.md` |
 
 设计资产：`docs/DESIGN.md`（设计总稿）、`docs/tokens.json`（机器可读令牌，含日/夜色板、圆角、间距、8 色阅读纸）。
 

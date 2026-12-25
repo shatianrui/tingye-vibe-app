@@ -1,5 +1,0 @@
-[project]
-name = "tingye-reader"
-version = "1.0.3"
-description = "听页·阅读知识库 entrypoint skill (marketplace runtime pin)"
-requires-python = ">=3.10"
