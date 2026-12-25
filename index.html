@@ -3,12 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>听页 · 阅读知识库 — 暖纸设计 v1.2</title>
+<title>听页 · 阅读知识库 — 暖纸设计 v1.3</title>
 <!--
   听页·Vibe App · 暖纸设计系统 v1.2（对照 tingye-ios 继续完善）
   - 逐屏组件：Masthead / PaperCard / HairlineRow / ProgressLine / SealDot / SealBadge /
     Chip / SegmentedBar / SheetChrome / EmptyState / StatBlock / 迷你播放器
-  - 功能：书库(导入TXT/EPUB) / 阅读(8纸色、目录、书内搜索200上限、句子点选划线/书签/笔记) / 听书(Web Speech 逐句跟读、倍速、睡眠定时、读听分离) /
+  - 功能：书库(导入TXT/EPUB) / 阅读(8纸色、目录、书内搜索200上限、句子点选划线/书签/笔记) /
+    听书(系统声音 Web Speech 或云语音 API —— OpenAI 兼容 /audio/speech、逐句跟读、预取下一句、倍速、睡眠定时、读听分离) /
     摘记(Markdown导出) / 统计(月历、目标、逐次记录+导出) / 备份导出恢复 / 隐藏书籍 / 12 套应用主题
   - 主题：tingye-ios Theme.swift 全部 12 套应用主题色板（赤陶书刊/苔庭/铅字/夜航/波尔多/凡尔赛/塞纳河/午夜巴黎/热血少年/少女星光/暗夜推理/波普涂鸦），夜航/午夜巴黎/暗夜推理始终深色
   - 陶土纪律：每屏至多 2 处陶土面；状态双通道；数字等宽；宋体标题
@@ -638,51 +639,113 @@ async function doNote(kind, note){
   } catch(e){ toast(e.message); }
 }
 
-/* ---------- 听书（Web Speech，离线系统声音；逐句跟读；读听分离） ---------- */
+/* ---------- 听书（系统声音 Web Speech / 云语音 API 双来源；逐句跟读；读听分离） ---------- */
 async function startListenFromHere(){
-  closeSheet();
-  const c = S.cur; if (!c || !c.sentences.length) return;
+  closeSheet(); const c = S.cur; if (!c || !c.sentences.length) return;
   const si = [...$('#chBody').children].findIndex(p => p.getBoundingClientRect().top > 80);
   startTTS(Math.max(0, si));
 }
 function startTTS(startIdx = 0){
   const c = S.cur; if (!c) return;
   stopTTS(true);
-  S.tts.on = true; S.tts.q = c.sentences; S.tts.idx = startIdx;
+  S.tts.on = true; S.tts.q = c.sentences; S.tts.idx = startIdx; S.tts.cache = new Map(); S.cloudOK = true;
   $('#mini').classList.remove('hidden');
   $('#miniTitle').textContent = `${c.book.title} · ${c.title}`;
   $('#miniToggle').textContent = '⏸';
   playNext();
 }
-function playNext(){
+function markFollow(idx){
+  $$('#chBody p').forEach(p => p.classList.remove('follow'));
+  const p = $(`p[data-si="${idx}"]`); if (p) { p.classList.add('follow'); if (S.settings.follow) p.scrollIntoView({block:'center', behavior:'smooth'}); }
+  api(`/books/${encodeURIComponent(S.cur.book.title)}/listen-position`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({chapter: S.cur.title, sentence: idx})}).catch(()=>{});
+}
+async function getAudio(idx){
+  const t = S.tts, key = `${S.cur.title}:${idx}`;
+  if (t.cache.has(key)) return t.cache.get(key);
+  const r = await fetch('/api/tts/synthesize', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({text: t.q[idx]})});
+  if (!r.ok) throw new Error((await r.json().catch(()=>({}))).detail || r.status);
+  const url = URL.createObjectURL(await r.blob());
+  t.cache.set(key, url); return url;
+}
+function speakSystem(){
   const t = S.tts; if (!t.on || t.idx >= t.q.length) { stopTTS(); return; }
+  t.mode = 'system';
   const u = new SpeechSynthesisUtterance(t.q[t.idx]);
   u.lang = 'zh-CN'; u.rate = S.settings.rate || 1;
-  u.onstart = () => {
-    $$('#chBody p').forEach(p => p.classList.remove('follow'));
-    const p = $(`p[data-si="${t.idx}"]`); if (p) { p.classList.add('follow'); if (S.settings.follow) p.scrollIntoView({block:'center', behavior:'smooth'}); }
-    api(`/books/${encodeURIComponent(S.cur.book.title)}/listen-position`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({chapter: S.cur.title, sentence: t.idx})}).catch(()=>{});
-  };
   u.onend = () => { t.idx++; if (t.on) playNext(); };
   speechSynthesis.speak(u);
+}
+async function playNext(){
+  const t = S.tts; if (!t.on || t.idx >= t.q.length) { stopTTS(); return; }
+  markFollow(t.idx);
+  if (S.settings.ttsSource === 'cloud' && S.cloudOK) {
+    t.mode = 'cloud';
+    try {
+      const url = await getAudio(t.idx);
+      if (!t.on) return;
+      if (t.audio) t.audio.pause();
+      const a = new Audio(url); t.audio = a;
+      a.onended = () => { t.idx++; if (t.on) playNext(); };
+      await a.play();
+      if (t.idx + 1 < t.q.length) getAudio(t.idx + 1).catch(()=>{}); /* tingye 云语音预取口径：预取下一句 */
+    } catch(e) {
+      S.cloudOK = false; t.mode = 'system';
+      toast('云语音不可用，已回退系统声音：' + e.message);
+      speakSystem();
+    }
+  } else {
+    speakSystem();
+  }
   if (t.sleep) { clearTimeout(t.timer); t.timer = setTimeout(() => { stopTTS(); toast('睡眠定时：已停止朗读'); }, t.sleep * 60000); }
 }
-function pauseTTS(){ if (!S.tts.on) return; speechSynthesis.pause(); S.tts.on = false; $('#miniToggle').textContent = '▶'; }
-function resumeTTS(){ if (S.tts.on) return; S.tts.on = true; speechSynthesis.resume(); $('#miniToggle').textContent = '⏸'; }
-function stopTTS(silent){ speechSynthesis.cancel(); S.tts.on = false; S.tts.idx = 0; clearTimeout(S.tts.timer); $('#mini').classList.add('hidden'); $$('#chBody p').forEach(p => p.classList.remove('follow')); if (!silent) toast('已停止朗读'); }
+function pauseTTS(){ const t = S.tts; if (!t.on) return; if (t.mode === 'cloud' && t.audio) t.audio.pause(); else speechSynthesis.pause(); t.on = false; $('#miniToggle').textContent = '▶'; }
+function resumeTTS(){ const t = S.tts; if (t.on) return; t.on = true; if (t.mode === 'cloud' && t.audio) t.audio.play(); else speechSynthesis.resume(); $('#miniToggle').textContent = '⏸'; }
+function stopTTS(silent){
+  speechSynthesis.cancel();
+  const t = S.tts; t.on = false; t.idx = 0; t.mode = 'system'; clearTimeout(t.timer);
+  if (t.audio) { t.audio.pause(); t.audio = null; }
+  if (t.cache) { t.cache.forEach(u => URL.revokeObjectURL(u)); t.cache = new Map(); }
+  $('#mini').classList.add('hidden'); $$('#chBody p').forEach(p => p.classList.remove('follow')); if (!silent) toast('已停止朗读');
+}
 $('#btnListen').onclick = () => startListenFromHere();
 $('#miniToggle').onclick = () => S.tts.on ? pauseTTS() : resumeTTS();
 $('#miniOpen').onclick = () => openSheet(`
   <h3>听书</h3>
   <div class="meta" style="color:var(--ink3); font-size:13px; margin-bottom:var(--s4);">${esc(S.cur ? S.cur.book.title + ' · ' + S.cur.title : '')} · 读 ${esc(S.cur?.book.readingPosition?.chapter||'—')} · 听 ${esc(S.cur?.book.listeningPosition?.chapter||'—')}</div>
-  <div style="font-size:13px; color:var(--ink3); margin-bottom:var(--s2);">语速</div>
-  <div class="chips">${[0.75,1,1.25,1.5,2].map(r => `<button class="chip ${(!S.settings.rate||S.settings.rate===1)=== (r===1)?'':''} ${S.settings.rate===r?'on':''}" data-r="${r}">${r}×</button>`).join('')}</div>
+  <div style="font-size:13px; color:var(--ink3); margin-bottom:var(--s2);">声音来源</div>
+  <div class="chips">
+    <button class="chip ${S.settings.ttsSource!=='cloud'?'on':''}" data-src="system">系统声音（离线）</button>
+    <button class="chip ${S.settings.ttsSource==='cloud'?'on':''}" data-src="cloud">云语音 API</button>
+    <button class="chip" onclick="openVoiceSettings()">声音设置…</button>
+  </div>
+  <div style="font-size:13px; color:var(--ink3); margin-top:var(--s3); margin-bottom:var(--s2);">语速（系统声音生效）</div>
+  <div class="chips">${[0.75,1,1.25,1.5,2].map(r => `<button class="chip ${S.settings.rate===r?'on':''}" data-r="${r}">${r}×</button>`).join('')}</div>
   <div style="font-size:13px; color:var(--ink3); margin:var(--s3) 0 var(--s2);">睡眠定时</div>
   <div class="chips">${[0,15,30,60].map(m => `<button class="chip ${S.tts.sleep===m?'on':''}" data-m="${m}">${m?m+' 分钟':'关'}</button>`).join('')}</div>
   <button class="btn btn-clay" style="width:100%; margin-top:var(--s4);" onclick="startTTS(0)">${S.tts.on?'重新播放':'播放本章'}</button>
   <button class="btn btn-secondary" style="width:100%; margin-top:var(--s3);" onclick="stopTTS(); closeSheet();">结束听书</button>`);
+async function openVoiceSettings(){
+  const c = await api('/tts/config').catch(() => ({baseUrl:'', model:'tts-1', voice:'alloy', hasKey:false}));
+  openSheet(`
+    <h3>声音设置</h3>
+    <div class="hint" style="margin-bottom:var(--s4);">兼容 OpenAI /audio/speech 的自定义 TTS 服务（tingye 同口径）：填自己的服务地址与密钥，费用由服务商决定；密钥只存在服务端，不进备份快照。</div>
+    <input class="field" id="vBaseUrl" placeholder="服务地址，如 https://api.example.com/v1" value="${esc(c.baseUrl||'')}">
+    <input class="field" id="vKey" type="password" placeholder="API Key${c.hasKey?'（已保存，留空则不修改）':''}">
+    <input class="field" id="vModel" placeholder="模型（默认 tts-1）" value="${esc(c.model||'tts-1')}">
+    <input class="field" id="vVoice" placeholder="音色（默认 alloy）" value="${esc(c.voice||'alloy')}">
+    <button class="btn btn-primary" style="width:100%; margin-top:var(--s3);" onclick="saveVoiceSettings()">保存配置</button>`);
+}
+async function saveVoiceSettings(){
+  try {
+    await api('/tts/config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+      baseUrl: $('#vBaseUrl').value.trim(), apiKey: $('#vKey').value.trim(), model: $('#vModel').value.trim() || 'tts-1', voice: $('#vVoice').value.trim() || 'alloy'})});
+    closeSheet(); toast('云语音配置已保存');
+  } catch(e){ toast(e.message); }
+}
 $$('#miniOpen') && (document.addEventListener('click', e => {
-  const chip = e.target.closest('.chip[data-r]'); if (chip) { S.settings.rate = +chip.dataset.r; saveSet(); $$('.chip[data-r]').forEach(x=>x.classList.toggle('on', x===chip)); if (S.tts.on) { speechSynthesis.cancel(); S.tts.idx = Math.max(0, S.tts.idx); playNext(); } return; }
+  const src = e.target.closest('.chip[data-src]');
+  if (src) { S.settings.ttsSource = src.dataset.src; saveSet(); $$('.chip[data-src]').forEach(x=>x.classList.toggle('on', x===src)); if (S.tts.on) { speechSynthesis.cancel(); if (S.tts.audio) { S.tts.audio.pause(); S.tts.audio = null; } S.cloudOK = true; playNext(); } return; }
+  const chip = e.target.closest('.chip[data-r]'); if (chip) { S.settings.rate = +chip.dataset.r; saveSet(); $$('.chip[data-r]').forEach(x=>x.classList.toggle('on', x===chip)); if (S.tts.on && S.tts.mode !== 'cloud') { speechSynthesis.cancel(); playNext(); } return; }
   const sm = e.target.closest('.chip[data-m]'); if (sm) { S.tts.sleep = +sm.dataset.m; $$('.chip[data-m]').forEach(x=>x.classList.toggle('on', x===sm)); if (S.tts.on && S.tts.sleep) playNext(); }
 }));
 
