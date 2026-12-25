@@ -17,7 +17,7 @@
         "target": "api"
       },
       "deploy": {
-        "startCommand": "uv run --frozen --no-dev --no-sync uvicorn api.main:app --host \"$HOST\" --port \"$PORT\" --proxy-headers"
+        "startCommand": "uvicorn api.main:app --host \"$HOST\" --port \"$PORT\" --proxy-headers"
       }
     }
   ]

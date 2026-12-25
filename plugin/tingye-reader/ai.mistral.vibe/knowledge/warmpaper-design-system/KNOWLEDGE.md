@@ -71,7 +71,7 @@ PaperBackground / Masthead / SectionHeader / PaperCard / HairlineRow / PrimaryBu
 
 ## 7. 阅读纸（8 种）
 
-宣纸（默认，= 界面 paper）、纯白、旧书、雾灰、深蓝、浅灰、夜读 —— 日/夜成对色值见 `tokens.json → readerPapers`。「浅纸常亮」开关锁定日间值；海墨/烛夜类始终深色。
+宣纸（默认，= 界面 paper）、纯白、旧书、雾灰、深蓝、浅灰、夜读、陶土纸 —— 日/夜成对色值见 `tokens.json → readerPapers`。「浅纸常亮」开关锁定日间值；海墨/烛夜类始终深色。
 
 ## 8. 硬纪律（自检清单）
 

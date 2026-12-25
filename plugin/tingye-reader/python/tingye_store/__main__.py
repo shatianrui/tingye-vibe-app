@@ -3,10 +3,30 @@ import argparse
 import json
 import sys
 
-from . import (init, add_book, list_books, get_book, set_progress, set_position,
-               remove_book, add_note, list_notes, export_notes, session_start,
-               session_end, stats, import_book, get_chapter, search_book,
-               backup_export, backup_import, set_goal, hide_book)
+from . import (
+    init,
+    add_book,
+    list_books,
+    get_book,
+    set_progress,
+    set_position,
+    remove_book,
+    add_note,
+    list_notes,
+    export_notes,
+    session_start,
+    session_end,
+    stats,
+    stats_calendar,
+    import_book,
+    list_chapters,
+    get_chapter,
+    search_book,
+    backup_export,
+    backup_import,
+    set_goal,
+    hide_book,
+)
 
 
 def main() -> int:
@@ -53,6 +73,7 @@ def main() -> int:
 
     p = sub.add_parser("list-notes")
     p.add_argument("--book", default=None)
+    p.add_argument("--kind", default=None, choices=["highlight", "bookmark"])
 
     p = sub.add_parser("export-notes")
     p.add_argument("--book", default=None)
@@ -65,9 +86,16 @@ def main() -> int:
 
     sub.add_parser("stats")
 
+    p = sub.add_parser("calendar")
+    p.add_argument("--year", type=int, default=0)
+    p.add_argument("--month", type=int, default=0)
+
     p = sub.add_parser("import-book")
     p.add_argument("path")
     p.add_argument("--author", default="")
+
+    p = sub.add_parser("chapters")
+    p.add_argument("ref")
 
     p = sub.add_parser("chapter")
     p.add_argument("ref")
@@ -78,11 +106,14 @@ def main() -> int:
     p.add_argument("q")
     p.add_argument("--limit", type=int, default=200)
 
-    p = sub.add_parser("backup-export")
+    sub.add_parser("backup-export")
+
     p = sub.add_parser("backup-import")
     p.add_argument("path")
+
     p = sub.add_parser("set-goal")
     p.add_argument("minutes", type=int)
+
     p = sub.add_parser("hide")
     p.add_argument("ref")
     p.add_argument("--hidden", type=int, default=1)
@@ -106,7 +137,7 @@ def main() -> int:
     elif c == "add-note":
         out = add_note(args.book, args.chapter, args.quote, args.note, args.kind)
     elif c == "list-notes":
-        out = list_notes(args.book)
+        out = list_notes(args.book, args.kind)
     elif c == "export-notes":
         out = export_notes(args.book)
     elif c == "session-start":
@@ -115,8 +146,12 @@ def main() -> int:
         out = session_end(args.book)
     elif c == "stats":
         out = stats()
+    elif c == "calendar":
+        out = stats_calendar(args.year, args.month)
     elif c == "import-book":
         out = import_book(args.path, args.author)
+    elif c == "chapters":
+        out = list_chapters(args.ref)
     elif c == "chapter":
         out = get_chapter(args.ref, args.index)
     elif c == "search":
@@ -138,5 +173,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
-# v1.1 子命令已在 argparse 之外追加注册：通过 monkey-patch 不优雅，改为在 main 里分流

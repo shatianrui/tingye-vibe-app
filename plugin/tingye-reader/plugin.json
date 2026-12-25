@@ -5,10 +5,10 @@
   "description": "听页·阅读知识库 —— 参考 tingye-ios「暖纸」设计系统的个人阅读 app：书库、阅读进度（读听分离）、摘记与阅读统计，内置暖纸风格 Web 预览页。",
   "author": {
     "name": "TRSha",
-    "url": "https://github.com/shatianrui/tingye-ios"
+    "url": "https://github.com/shatianrui"
   },
-  "homepage": "https://github.com/shatianrui/tingye-ios",
-  "repository": "https://github.com/shatianrui/tingye-ios",
+  "homepage": "https://github.com/shatianrui/tingye-vibe-app",
+  "repository": "https://github.com/shatianrui/tingye-vibe-app",
   "license": "MIT",
   "keywords": ["reading", "library", "notes", "stats", "tingye", "warm-paper", "design-system"],
   "extensions": {
