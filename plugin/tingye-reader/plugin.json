@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "tingye-reader",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "听页·阅读知识库 —— 参考 tingye-ios「暖纸」设计系统的个人阅读 app：书库、阅读进度（读听分离）、摘记与阅读统计，内置暖纸风格 Web 预览页。",
   "author": {
     "name": "TRSha",
