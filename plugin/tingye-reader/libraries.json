@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "python": {
+    "tingye_store": "./python/tingye_store"
+  }
+}
