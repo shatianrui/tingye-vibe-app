@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>听页 · 阅读知识库 — 暖纸设计原型</title>
+<!--
+  听页·阅读知识库 · 暖纸设计系统 Web 原型
+  设计来源：tingye-ios (github.com/shatianrui/tingye-ios) v31「暖纸」+ v29「书房」
+  所有 CSS 变量直接映射 tokens.json，禁止写死色值/圆角/间距。
+-->
+<style>
+  :root{
+    /* —— 暖纸 tokens（日间）—— */
+    --paper:#FAF9F5; --surface:#FFFFFF; --surface2:#F1EFE7; --surface-sunken:#F6F4EC;
+    --ink:#191817; --ink2:#4A4741; --ink3:#6B6960; --ink4:#A3A099;
+    --line:#E6E3D9; --line-field:rgba(25,24,23,.14);
+    --clay:#D97757; --clay-deep:#AC4A26; --clay-soft:#F7EAE3; --on-clay:#16130F;
+    --danger:#B23A3A;
+    --radius:14px; --radius-hero:16px; --radius-btn:10px; --radius-small:8px;
+    --space1:4px; --space2:8px; --space3:12px; --space4:16px; --space5:24px; --space6:32px; --space7:48px;
+    --serif:"Noto Serif SC","Songti SC","STSong",serif;
+    --sans:-apple-system,"SF Pro Text","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    --shadow-card:0 2px 12px rgba(0,0,0,.06);
+    --shadow-panel:0 8px 20px rgba(0,0,0,.06);
+    --press:0.2s ease-out;
+  }
+  html.dark{
+    --paper:#141413; --surface:#1E1C1A; --surface2:#292724; --surface-sunken:#191715;
+    --ink:#F5F3EC; --ink2:#C9C5BA; --ink3:#9C988E; --ink4:#6E6B64;
+    --line:#2E2C29; --line-field:rgba(245,243,236,.16);
+    --clay:#D97757; --clay-deep:#F0AD88; --clay-soft:#3E2A21;
+    --danger:#FF9FAD;
+    --shadow-card:0 2px 12px rgba(0,0,0,.03);
+    --shadow-panel:0 8px 20px rgba(0,0,0,.3);
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{
+    background:var(--paper); color:var(--ink);
+    font-family:var(--sans); font-size:16px; line-height:1.6;
+    transition:background .2s ease-out, color .2s ease-out;
+  }
+  .page{max-width:720px; margin:0 auto; padding:var(--space5) var(--space5) var(--space7);}
+  /* —— 组件：Masthead —— */
+  .masthead{margin-bottom:var(--space6);}
+  .kicker{font-size:12px; font-weight:600; letter-spacing:2px; color:var(--clay-deep); text-transform:uppercase;}
+  .masthead h1{font-family:var(--serif); font-size:34px; font-weight:400; line-height:1.2; margin-top:var(--space2);}
+  .masthead .sub{color:var(--ink3); font-size:13px; margin-top:var(--space1);}
+  .masthead-row{display:flex; justify-content:space-between; align-items:flex-start;}
+  /* —— 组件：按钮 —— */
+  .btn{
+    display:inline-flex; align-items:center; justify-content:center;
+    height:50px; padding:0 var(--space4);
+    border-radius:var(--radius-btn); font-size:15px; font-family:var(--sans);
+    border:1px solid transparent; cursor:pointer; transition:opacity var(--press);
+  }
+  .btn:active{opacity:.88;}
+  .btn-primary{background:var(--ink); color:var(--paper);}
+  .btn-clay{background:var(--clay); color:var(--on-clay);}
+  .btn-secondary{background:var(--surface); color:var(--ink); border-color:var(--line);}
+  .btn-text{background:none; color:var(--clay-deep); height:auto; padding:0; font-size:14px;}
+  .icon-btn{
+    width:44px; height:44px; border:none; background:none; color:var(--ink2);
+    cursor:pointer; border-radius:50%; font-size:18px; transition:opacity var(--press);
+  }
+  .icon-btn:active{opacity:.88;}
+  /* —— 组件：PaperCard / HairlineRow —— */
+  .card{
+    background:var(--surface); border:1px solid var(--line); border-radius:var(--radius);
+    box-shadow:var(--shadow-card); padding:var(--space5);
+  }
+  .hero-card{border-radius:var(--radius-hero); display:flex; gap:var(--space5); align-items:center;}
+  .cover{
+    width:84px; height:112px; flex:none; border-radius:min(8px, 5px);
+    border:1px solid var(--line); background:var(--surface2);
+    display:flex; align-items:center; justify-content:center;
+    font-family:var(--serif); font-size:22px; color:var(--ink2);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.5);
+  }
+  .rows{background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow-card); overflow:hidden;}
+  .row{
+    display:flex; align-items:center; gap:var(--space4); min-height:52px;
+    padding:var(--space3) var(--space5); border-bottom:0.5px solid var(--line);
+  }
+  .row:last-child{border-bottom:none;}
+  .row .title{font-family:var(--serif); font-size:17px;}
+  .row .meta{color:var(--ink3); font-size:13px; font-variant-numeric:tabular-nums;}
+  .row .grow{flex:1; min-width:0;}
+  .row .chev{color:var(--ink4);}
+  /* —— 组件：ProgressLine / SealDot / StatBlock —— */
+  .progress{height:3px; background:var(--line); border-radius:99px; overflow:hidden; margin-top:var(--space2);}
+  .progress i{display:block; height:100%; background:var(--clay); border-radius:99px;}
+  .seal-dot{display:inline-flex; align-items:center; gap:6px; color:var(--ink3); font-size:13px;}
+  .seal-dot::before{content:""; width:6px; height:6px; border-radius:50%; background:var(--clay);}
+  .stats{display:flex; gap:var(--space6); margin:var(--space5) 0;}
+  .stat .num{font-family:var(--serif); font-size:30px; line-height:1.1; font-variant-numeric:tabular-nums;}
+  .stat .lbl{font-size:12px; letter-spacing:2px; color:var(--ink3); margin-top:var(--space1);}
+  /* —— 组件：Chip / SegmentedBar —— */
+  .chips{display:flex; gap:var(--space2); margin-bottom:var(--space5); flex-wrap:wrap;}
+  .chip{
+    height:32px; padding:0 var(--space4); border-radius:99px; font-size:13px;
+    border:1px solid var(--line); background:var(--surface); color:var(--ink2); cursor:pointer;
+    transition:opacity var(--press);
+  }
+  .chip.on{background:var(--ink); color:var(--paper); border-color:var(--ink);}
+  .chip:active{opacity:.88;}
+  /* —— 编辑引文（今日一句） —— */
+  .quote{border-left:3px solid var(--clay); padding-left:var(--space4); margin:var(--space6) 0;}
+  .quote p{font-family:var(--serif); font-size:20px; line-height:1.5;}
+  .quote cite{display:block; font-style:normal; color:var(--ink3); font-size:13px; margin-top:var(--space2); font-variant-numeric:tabular-nums;}
+  /* —— 页签 —— */
+  .tabs{display:flex; gap:var(--space5); border-bottom:1px solid var(--line); margin-bottom:var(--space5);}
+  .tab{
+    background:none; border:none; cursor:pointer; padding:var(--space3) 0;
+    font-family:var(--serif); font-size:17px; color:var(--ink3); position:relative;
+    transition:opacity var(--press);
+  }
+  .tab .no{font-family:var(--sans); font-size:11px; color:var(--ink4); margin-right:6px; letter-spacing:1px;}
+  .tab.on{color:var(--ink);}
+  .tab.on::after{content:""; position:absolute; left:0; right:0; bottom:-1px; height:2px; background:var(--clay);}
+  .tab:active{opacity:.88;}
+  /* —— 阅读器 —— */
+  .reader-paper{background:var(--paper); border:1px solid var(--line); border-radius:var(--radius-hero); padding:var(--space6) var(--space5);}
+  .reader-paper h2{font-family:var(--serif); font-size:20px; font-weight:400; margin-bottom:var(--space4);}
+  .reader-paper p{margin-bottom:var(--space4); font-size:16px; text-align:justify;}
+  .follow{background:var(--clay-soft); border-radius:2px; padding:1px 2px;}
+  .reader-bar{display:flex; justify-content:space-between; align-items:center; margin-top:var(--space5); color:var(--ink3); font-size:13px; font-variant-numeric:tabular-nums;}
+  .reader-tools{display:flex; justify-content:space-around; margin-top:var(--space4); padding-top:var(--space4); border-top:0.5px solid var(--line);}
+  .reader-tools button{background:none; border:none; color:var(--ink2); font-size:13px; cursor:pointer; font-family:var(--sans);}
+  .reader-tools button.on{color:var(--clay-deep);}
+  /* —— 摘记卡 —— */
+  .note-card{border-left:3px solid var(--clay);}
+  .note-card.bookmark{border-left:1px solid var(--line);}
+  .note-card .q{font-family:var(--serif); font-size:17px; line-height:1.6;}
+  .note-card .src{color:var(--ink3); font-size:13px; margin-top:var(--space2); font-variant-numeric:tabular-nums;}
+  .stack>*+*{margin-top:var(--space4);}
+  .empty{text-align:center; padding:var(--space7) var(--space5); color:var(--ink3);}
+  .empty h3{font-family:var(--serif); font-size:22px; font-weight:400; color:var(--ink); margin-bottom:var(--space2);}
+  .empty p{font-size:14px; margin-bottom:var(--space5);}
+  header.top{display:flex; justify-content:space-between; align-items:center; margin-bottom:var(--space6);}
+  .brand{font-family:var(--serif); font-size:17px;}
+  .brand span{font-family:var(--sans); font-size:11px; letter-spacing:2px; color:var(--ink4); margin-left:8px;}
+  .hidden{display:none;}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <div class="brand">听页<span>TINGYE · READER</span></div>
+    <button class="icon-btn" id="themeToggle" title="日夜切换">☾</button>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab on" data-tab="home"><span class="no">01</span>书房</button>
+    <button class="tab" data-tab="library"><span class="no">02</span>书库</button>
+    <button class="tab" data-tab="reader"><span class="no">03</span>阅读</button>
+    <button class="tab" data-tab="notes"><span class="no">04</span>摘记</button>
+  </nav>
+
+  <!-- 01 书房 -->
+  <section id="tab-home">
+    <div class="masthead">
+      <div class="masthead-row">
+        <div>
+          <div class="kicker" id="kicker">2026 · 书房</div>
+          <h1>书房</h1>
+        </div>
+        <button class="icon-btn" title="搜索">⌕</button>
+      </div>
+      <div class="sub">纸、墨、线、陶土 —— 安静的书桌</div>
+    </div>
+
+    <div class="card hero-card">
+      <div class="cover">听</div>
+      <div class="grow">
+        <div style="display:flex; justify-content:space-between; align-items:baseline;">
+          <span class="title" style="font-family:var(--serif); font-size:20px;">人类简史</span>
+          <span class="seal-dot">在读</span>
+        </div>
+        <div class="meta">尤瓦尔·赫拉利 · 第 7 章 · 42%</div>
+        <div class="progress"><i style="width:42%"></i></div>
+        <div style="display:flex; gap:var(--space3); margin-top:var(--space4);">
+          <button class="btn btn-clay">继续阅读</button>
+          <button class="btn btn-secondary">开始专注</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="stats card" style="box-shadow:none; border:none; background:transparent; padding:0;">
+      <div class="stat"><div class="num">25</div><div class="lbl">今日分钟</div></div>
+      <div class="stat"><div class="num">6</div><div class="lbl">连续天数</div></div>
+      <div class="stat"><div class="num">12</div><div class="lbl">藏书</div></div>
+    </div>
+
+    <div class="quote">
+      <p>「认知革命是历史的大分流，人类从此站上食物链顶端。」</p>
+      <cite>《人类简史》 · 第 2 章 · 2026-01-02</cite>
+    </div>
+
+    <div class="rows">
+      <div class="row"><div class="cover" style="width:36px;height:48px;font-size:13px;">史</div>
+        <div class="grow"><div class="title">人类简史</div><div class="meta">42% · 第 7 章 · 昨天</div></div>
+        <span class="seal-dot">在读</span><span class="chev">›</span></div>
+      <div class="row"><div class="cover" style="width:36px;height:48px;font-size:13px;">三</div>
+        <div class="grow"><div class="title">三体</div><div class="meta">18% · 第 3 章 · 3 天前</div></div><span class="chev">›</span></div>
+      <div class="row"><div class="cover" style="width:36px;height:48px;font-size:13px;">平</div>
+        <div class="grow"><div class="title">平凡的世界</div><div class="meta">0% · 未开始</div></div><span class="chev">›</span></div>
+    </div>
+  </section>
+
+  <!-- 02 书库 -->
+  <section id="tab-library" class="hidden">
+    <div class="masthead"><div class="kicker">LIBRARY</div><h1>书库</h1></div>
+    <div class="chips">
+      <button class="chip on">全部</button><button class="chip">书籍</button>
+      <button class="chip">漫画</button><button class="chip">在读</button><button class="chip">未开始</button>
+    </div>
+    <div class="rows">
+      <div class="row"><div class="cover" style="width:36px;height:48px;font-size:13px;">史</div>
+        <div class="grow"><div class="title">人类简史</div><div class="meta">尤瓦尔·赫拉利 · EPUB · 42%</div></div><span class="chev">›</span></div>
+      <div class="row"><div class="cover" style="width:36px;height:48px;font-size:13px;">三</div>
+        <div class="grow"><div class="title">三体</div><div class="meta">刘慈欣 · TXT · 18%</div></div><span class="chev">›</span></div>
+      <div class="row"><div class="cover" style="width:36px;height:48px;font-size:13px;">平</div>
+        <div class="grow"><div class="title">平凡的世界</div><div class="meta">路遥 · PDF · 0%</div></div><span class="chev">›</span></div>
+    </div>
+    <div style="margin-top:var(--space5);"><button class="btn btn-primary">添书</button></div>
+  </section>
+
+  <!-- 03 阅读 -->
+  <section id="tab-reader" class="hidden">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:var(--space4);">
+      <button class="icon-btn">‹</button>
+      <span style="font-family:var(--serif); font-size:17px;">第七章　财富的分配</span>
+      <button class="icon-btn">☰</button>
+    </div>
+    <div class="reader-paper">
+      <h2>第七章　财富的分配</h2>
+      <p>农业革命之后，人类社会出现了前所未有的剩余产品。这些剩余起初由少数人掌控，于是<span class="follow">阶级与等级开始形成</span>，文字、宗教与法律随之诞生，用来解释和维护这种秩序。</p>
+      <p>大多数人一生都在为他人积累财富，而自己只能换来勉强糊口的生活。统治者则宣称这种秩序是自然甚至神圣的。</p>
+      <p>历史学家常说：不平等并非自然的必然，而是特定历史条件下的选择。</p>
+      <div class="reader-bar"><span>128 / 302 页</span><div class="progress" style="flex:1; margin:0 var(--space4);"><i style="width:42%"></i></div><span>42%</span></div>
+      <div class="reader-tools">
+        <button>目录</button><button>排版</button><button class="on">摘记</button><button>更多</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 摘记 -->
+  <section id="tab-notes" class="hidden">
+    <div class="masthead"><div class="kicker">NOTES</div><h1>摘记</h1></div>
+    <div class="chips"><button class="chip on">全部</button><button class="chip">划线</button><button class="chip">书签</button></div>
+    <div class="stack">
+      <div class="card note-card">
+        <div class="q">「认知革命是历史的大分流，人类从此站上食物链顶端。」</div>
+        <div class="src">《人类简史》 · 第 2 章 · 2026-01-02</div>
+      </div>
+      <div class="card note-card">
+        <div class="q">「多数人的痛苦，是少数人富足的注脚。」</div>
+        <div class="src">《人类简史》 · 第 7 章 · 2026-01-05</div>
+      </div>
+      <div class="card note-card bookmark">
+        <div class="q">（书签）第三章 · 第 12 句 —— 「从此处听」</div>
+        <div class="src">《三体》 · 第 3 章 · 2026-01-06</div>
+      </div>
+    </div>
+  </section>
+</div>
+<script>
+  // 页签切换（01/02/03/04 编号 + 陶土下划线）
+  const tabs = document.querySelectorAll('.tab');
+  tabs.forEach(t => t.addEventListener('click', () => {
+    tabs.forEach(x => x.classList.remove('on')); t.classList.add('on');
+    ['home','library','reader','notes'].forEach(id =>
+      document.getElementById('tab-' + id).classList.toggle('hidden', id !== t.dataset.tab));
+  }));
+  // 日/夜切换（成对 tokens）
+  document.getElementById('themeToggle').addEventListener('click', () => {
+    document.documentElement.classList.toggle('dark');
+    document.getElementById('themeToggle').textContent =
+      document.documentElement.classList.contains('dark') ? '☀' : '☾';
+  });
+  // Chip 选中态（墨底纸字）
+  document.querySelectorAll('.chips').forEach(g =>
+    g.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => {
+      g.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); c.classList.add('on');
+    })));
+  // 日期眉题
+  const d = new Date();
+  document.getElementById('kicker').textContent =
+    d.getFullYear() + ' · ' + String(d.getMonth()+1).padStart(2,'0') + '月' + String(d.getDate()).padStart(2,'0') + '日 · 书房';
+</script>
+</body>
+</html>
+<!-- 联动后端 API：部署到 Mistral Studio 后自动从 /api 拉取真实数据；纯静态打开时回退到示例数据 -->
+<script>
+(async () => {
+  try {
+    const r = await fetch('/api/stats'); if (!r.ok) return;
+    const s = await r.json();
+    document.querySelectorAll('.stat .num').forEach((el, i) => {
+      el.textContent = [s.todayMinutes, s.streakDays, s.bookCount][i] ?? el.textContent;
+    });
+    const b = await (await fetch('/api/books')).json();
+    const rows = document.querySelectorAll('#tab-home .rows .row');
+    b.books.slice(0, rows.length).forEach((bk, i) => {
+      const t = rows[i].querySelector('.title'), m = rows[i].querySelector('.meta');
+      if (t) t.textContent = bk.title;
+      if (m) m.textContent = `${bk.author || '佚名'} · ${bk.progress.percent}% · ${bk.progress.chapter || '未开始'}`;
+      const bar = rows[i].closest('.rows')?.parentElement?.querySelector('.hero-card .progress i');
+    });
+    const hero = document.querySelector('.hero-card');
+    if (hero && b.books[0]) {
+      hero.querySelector('.title').textContent = b.books[0].title;
+      hero.querySelector('.meta').textContent = `${b.books[0].author} · ${b.books[0].progress.chapter || ''} · ${b.books[0].progress.percent}%`;
+      hero.querySelector('.progress i').style.width = b.books[0].progress.percent + '%';
+    }
+  } catch (e) { /* 静态预览：保留示例数据 */ }
+})();
+</script>

@@ -208,3 +208,10 @@ def stats():
             "bookCount": len(_load("library")["books"]),
             "noteCount": len(_load("notes")["notes"]),
             "sessions": len(done)}
+
+
+# 静态前端：同时伺服暖纸 Web App（index.html 放 apps/api/static/）
+from fastapi.staticfiles import StaticFiles
+_STATIC = Path(__file__).resolve().parents[2] / "static"
+if _STATIC.exists():
+    app.mount("/", StaticFiles(directory=_STATIC, html=True), name="web")

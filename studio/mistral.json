@@ -1,23 +1,24 @@
 {
-  "name": "tingye-vibe-app",
-  "version": "1.0.0",
-  "description": "听页·阅读知识库 —— 参考 tingye-ios「暖纸」设计系统的阅读 app（书库/进度/摘记/统计），可发布到 Mistral Vibe 应用目录。",
-  "preset": "app",
-  "capabilities": ["web", "api"],
-  "modules": {
-    "web": {
+  "schemaVersion": 2,
+  "kind": "app",
+  "name": "tingye-app",
+  "modules": [
+    {
+      "type": "app",
+      "name": "api",
+      "path": "apps/api",
+      "routes": [{ "path": "/" }],
       "port": 3000,
-      "dir": "apps/web",
-      "dev": "python -m http.server 3000",
-      "prod": "python -m http.server 3000",
-      "env": ["PORT"]
-    },
-    "api": {
-      "port": 8080,
-      "dir": "apps/api",
-      "dev": "uvicorn main:app --reload --port 8080",
-      "prod": "uvicorn main:app --host 0.0.0.0 --port 8080",
-      "env": ["PORT", "TINGYE_DATA_DIR"]
+      "serve": "server",
+      "runtime": "python",
+      "build": {
+        "context": ".",
+        "dockerfile": "deploy/docker/Dockerfile.api",
+        "target": "api"
+      },
+      "deploy": {
+        "startCommand": "uv run --frozen --no-dev --no-sync uvicorn api.main:app --host \"$HOST\" --port \"$PORT\" --proxy-headers"
+      }
     }
-  }
+  ]
 }

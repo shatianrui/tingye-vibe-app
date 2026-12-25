@@ -43,3 +43,14 @@ cp -r plugin/tingye-reader ~/.vibe/plugins/
 # 或从 git 安装
 vibe plugin install https://github.com/shatianrui/tingye-vibe-app#plugin/tingye-reader
 ```
+
+## ✅ 已完成的官方发布（2026-12-25）
+
+通过 GitHub Codespace + Mistral CLI v0.26.1 完成（Windows 本机无 CLI，用 Codespace 跑 linux 二进制；`mistral login --insecure-storage` + SSH 隧道转发 OAuth 回调）：
+
+- **App**：`tingye-app`（id `01a2abba-f90a-75ef-885e-bf595fca0e63`），组织 RUIXINFOOD / Default Workspace
+- **线上地址**：https://a3767222-tingye-app-production-89e28c45-d370-4aa5-80c7-e3a1f72a.apps.mistral.run/
+- **Studio**：https://console.mistral.ai/apps/01a2abba-f90a-75ef-885e-bf595fca0e63
+- **Published to Vibe**：catalog entry `01a2abbc-8105-7111-9b78-a269b507aa0d`，visibility = workspace —— 在 Vibe Work（chat.mistral.ai）登录同一账号即可在应用目录看到「tingye-app」
+- 部署方式：`mistral deploy --from-disk`（最小 capabilities：base/core + backend/fastapi + deployment/apps，单 api 模块同时伺服 / 静态暖纸前端与 /api/* 后端）
+- 网关默认要求登录会话（session_expired 即服务正常、需登录访问）
