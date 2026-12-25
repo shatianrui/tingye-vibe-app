@@ -3,13 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>听页 · 阅读知识库 — 暖纸设计 v1.1</title>
+<title>听页 · 阅读知识库 — 暖纸设计 v1.3</title>
 <!--
-  听页·Vibe App · 暖纸设计系统 v1.1（对照 tingye-ios v31「暖纸」修复完善）
+  听页·Vibe App · 暖纸设计系统 v1.2（对照 tingye-ios 继续完善）
   - 逐屏组件：Masthead / PaperCard / HairlineRow / ProgressLine / SealDot / SealBadge /
     Chip / SegmentedBar / SheetChrome / EmptyState / StatBlock / 迷你播放器
-  - 功能：书库(导入TXT/EPUB) / 阅读(8纸色、目录、书内搜索200上限) / 听书(Web Speech 逐句跟读、倍速、睡眠定时、读听分离) /
-    摘记(Markdown导出) / 统计(月历、目标) / 备份导出恢复 / 隐藏书籍 / 日夜模式
+  - 功能：书库(导入TXT/EPUB) / 阅读(8纸色、目录、书内搜索200上限、句子点选划线/书签/笔记) /
+    听书(系统声音 Web Speech 或云语音 API —— OpenAI 兼容 /audio/speech、逐句跟读、预取下一句、倍速、睡眠定时、读听分离) /
+    摘记(Markdown导出) / 统计(月历、目标、逐次记录+导出) / 备份导出恢复 / 隐藏书籍 / 12 套应用主题
+  - 主题：tingye-ios Theme.swift 全部 12 套应用主题色板（赤陶书刊/苔庭/铅字/夜航/波尔多/凡尔赛/塞纳河/午夜巴黎/热血少年/少女星光/暗夜推理/波普涂鸦），夜航/午夜巴黎/暗夜推理始终深色
   - 陶土纪律：每屏至多 2 处陶土面；状态双通道；数字等宽；宋体标题
 -->
 <style>
@@ -122,6 +124,8 @@
   .reader-paper h2{font-family:var(--serif); font-size:20px; font-weight:400; margin-bottom:var(--s4);}
   .reader-paper p{margin-bottom:1em; text-align:justify; line-height:var(--reader-lh,1.9); font-size:var(--reader-fs,17px);}
   .reader-paper p.follow{background:var(--clay-soft); border-radius:2px; box-shadow:0 0 0 2px var(--clay-soft);}
+  .reader-paper p.hl{box-shadow:inset 0 -2px 0 var(--clay);}
+  .reader-paper p.hl::after{content:"✎"; float:right; color:var(--clay); font-size:12px; opacity:.7;}
   .reader-bar{position:fixed; left:0; right:0; bottom:0; background:var(--surface); border-top:.5px solid var(--line);
     padding:var(--s3) var(--s5); z-index:10; box-shadow:0 -4px 16px rgba(0,0,0,.05);}
   .reader-bar .line1{display:flex; justify-content:space-between; align-items:center; color:var(--ink3); font-size:13px; font-variant-numeric:tabular-nums; gap:var(--s4);}
@@ -180,6 +184,7 @@
   <header class="top">
     <div class="brand">听页<span>TINGYE · READER</span></div>
     <div style="display:flex; gap:var(--s2);">
+      <button class="icon-btn" id="btnAppearance" title="外观主题">◈</button>
       <button class="icon-btn" id="btnBackup" title="备份">⇪</button>
       <button class="icon-btn" id="themeToggle" title="日夜切换">☾</button>
     </div>
@@ -289,6 +294,13 @@
       <div class="hint">陶土淡底 = 有阅读记录；陶土描边环 = 今天（纯阅读会话口径）</div>
     </div>
     <div class="card" style="margin-top:var(--s4);">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:var(--s4);">
+        <h3 style="font-family:var(--serif); font-size:20px; font-weight:400;">逐次记录</h3>
+        <button class="btn btn-text" id="btnExportStats">导出足迹</button>
+      </div>
+      <div class="rows" id="sessionRows"></div>
+    </div>
+    <div class="card" style="margin-top:var(--s4);">
       <h3 style="font-family:var(--serif); font-size:20px; font-weight:400; margin-bottom:var(--s4);">备份与恢复</h3>
       <div style="display:flex; gap:var(--s3); flex-wrap:wrap;">
         <button class="btn btn-secondary" id="btnExportBackup">导出快照(JSON)</button>
@@ -345,9 +357,69 @@ const PAPERS = { /* 8 色阅读纸（tokens.readerPapers） */
   night:{n:'夜读',l:{p:'#101012',i:'#EFEDE6',s:'#A5A296'},d:{p:'#101012',i:'#EFEDE6',s:'#A5A296'}},
   clay:{n:'陶土纸',l:{p:'#F5E6DE',i:'#3A2118',s:'#8A5A44'},d:{p:'#3A2620',i:'#F0D9C8',s:'#C09A82'}},
 };
+/* 12 套应用主题 —— 色板逐值来自 tingye-ios Theme.swift（ThemePalette），字段缩写：
+   p=bg m=surface m2=surface2 sk=surfaceSunken i=ink i2=ink2 i3=ink3 ln=line c=accent（陶土纪律下即品牌色）
+   cs=accentSoft oc=onAccent；alwaysDark 主题（夜航/午夜巴黎/暗夜推理）始终深色。 */
+const THEMES = {
+  warm:{n:'暖纸（默认）',l:{p:'#FAF9F5',m:'#FFFFFF',m2:'#F1EFE7',sk:'#F6F4EC',i:'#191817',i2:'#4A4741',i3:'#6B6960',ln:'#E6E3D9',c:'#D97757',cs:'#F7EAE3',oc:'#16130F'},
+        d:{p:'#141413',m:'#1E1C1A',m2:'#292724',sk:'#191715',i:'#F5F3EC',i2:'#C9C5BA',i3:'#9C988E',ln:'#2E2C29',c:'#D97757',cs:'#3E2A21',oc:'#16130F'}},
+  terracotta:{n:'赤陶书刊',l:{p:'#F5F2EA',m:'#FBF8F0',m2:'#EBE5D8',sk:'#E3DCD0',i:'#27231E',i2:'#474139',i3:'#645B4F',ln:'#D3CABC',c:'#813B30',cs:'#EFE2D8',oc:'#FFF8F0'},
+        d:{p:'#271C19',m:'#33231F',m2:'#412C26',sk:'#1F1715',i:'#F6E7D6',i2:'#DDC3B2',i3:'#C7A795',ln:'#5B4037',c:'#F3AA8E',cs:'#503329',oc:'#301C16'}},
+  moss:{n:'苔庭',l:{p:'#EDF2E8',m:'#F3F5E9',m2:'#DCE7D7',sk:'#D5DFD0',i:'#23362C',i2:'#3F5647',i3:'#4F6555',ln:'#BBCBB8',c:'#345A45',cs:'#DBE7D7',oc:'#F6FAEF'},
+        d:{p:'#202C24',m:'#28372D',m2:'#32473A',sk:'#17221B',i:'#E7F2E6',i2:'#C9DACB',i3:'#B5C9B8',ln:'#4B6553',c:'#ABD5B2',cs:'#374E3E',oc:'#1A2A20'}},
+  press:{n:'铅字',l:{p:'#F6F5EF',m:'#FFFEF8',m2:'#EAE8DE',sk:'#DCDAD4',i:'#20201F',i2:'#403F3A',i3:'#56544E',ln:'#AAA69A',c:'#2B2925',cs:'#EAE8DE',oc:'#FFFEF8'},
+        d:{p:'#22211F',m:'#2B2A26',m2:'#383732',sk:'#191917',i:'#F1EEE6',i2:'#D6D2C7',i3:'#BBB8AD',ln:'#5C594F',c:'#E7DDC2',cs:'#454236',oc:'#25241F'}},
+  night:{n:'夜航',alwaysDark:true,d:{p:'#1E2B38',m:'#243343',m2:'#293B4C',sk:'#16212C',i:'#F4E9D6',i2:'#D9D9D4',i3:'#C0C5C9',ln:'#485666',c:'#ECC681',cs:'#3A4450',oc:'#2E2620'}},
+  paperEdit:{n:'波尔多',l:{p:'#F6EFE3',m:'#FCF8EE',m2:'#EFE6D3',sk:'#EAE0C9',i:'#2B2126',i2:'#5C4A52',i3:'#75606A',ln:'#D9CBB6',c:'#7A2E3C',cs:'#F2DFD9',oc:'#FBF3EA'},
+        d:{p:'#211A20',m:'#2B2229',m2:'#372B33',sk:'#171216',i:'#F1E6DC',i2:'#D3BFC6',i3:'#B39AA5',ln:'#4E3D46',c:'#E493A3',cs:'#46303A',oc:'#2A1218'}},
+  distantPeaks:{n:'凡尔赛',l:{p:'#FAF5E9',m:'#FFFDF4',m2:'#F1E9D2',sk:'#F5EEDD',i:'#26221A',i2:'#57503F',i3:'#6E6650',ln:'#DCD2B8',c:'#7A5A16',cs:'#F0E6C4',oc:'#FFFDF4'},
+        d:{p:'#1B1917',m:'#262320',m2:'#322E27',sk:'#12110F',i:'#F2ECDC',i2:'#D6CDB6',i3:'#B3A98E',ln:'#453F33',c:'#E3C878',cs:'#3C3524',oc:'#241D0C'}},
+  swissGrid:{n:'塞纳河',l:{p:'#F7F9FB',m:'#FFFFFF',m2:'#E9EEF4',sk:'#F2F5F9',i:'#1C2836',i2:'#44546A',i3:'#56667C',ln:'#C9D3DF',c:'#2E4E8F',cs:'#E0E8F5',oc:'#F7FAFF'},
+        d:{p:'#121826',m:'#1A2233',m2:'#232D42',sk:'#0C111C',i:'#EAF0F9',i2:'#C2CEE0',i3:'#9AAAC4',ln:'#33405C',c:'#9DB9EC',cs:'#22304E',oc:'#0E1626'}},
+  soundField:{n:'午夜巴黎',alwaysDark:true,d:{p:'#14101B',m:'#1E1828',m2:'#2A2138',sk:'#0D0A12',i:'#F4ECDF',i2:'#CBBFA9',i3:'#A79A83',ln:'#3B3049',c:'#E8C26A',cs:'#322840',oc:'#2A1F0A'}},
+  mangaShonen:{n:'热血少年',l:{p:'#FFF9EC',m:'#FFFFFF',m2:'#F6ECDA',sk:'#EFE2CC',i:'#191512',i2:'#4A423A',i3:'#6E6255',ln:'#D9CCB4',c:'#C81E1E',cs:'#FBE3E0',oc:'#FFFFFF'},
+        d:{p:'#1A1512',m:'#241E18',m2:'#2E2620',sk:'#14100C',i:'#FFF3E0',i2:'#E8D5BC',i3:'#C9B294',ln:'#4A3E33',c:'#FF6B5E',cs:'#4A1F1D',oc:'#1A0B0A'}},
+  mangaShojo:{n:'少女星光',l:{p:'#FFF5F8',m:'#FFFFFF',m2:'#FBE4EC',sk:'#F6D9E3',i:'#2B1622',i2:'#5C3A4A',i3:'#7A5568',ln:'#EAC4D3',c:'#C2255C',cs:'#FDE3EE',oc:'#FFFFFF'},
+        d:{p:'#1E1419',m:'#2A1B22',m2:'#3A2430',sk:'#170E13',i:'#FFEFF5',i2:'#E8C3D2',i3:'#C79FB2',ln:'#4A2E3B',c:'#FF8FBB',cs:'#472033',oc:'#2A0E1C'}},
+  mangaNoir:{n:'暗夜推理',alwaysDark:true,d:{p:'#0E0E14',m:'#191922',m2:'#23232F',sk:'#08080C',i:'#F2F0E9',i2:'#C9C6BC',i3:'#9B988F',ln:'#3A3A48',c:'#FFD43B',cs:'#2E2A18',oc:'#1A1405'}},
+  mangaPop:{n:'波普涂鸦',l:{p:'#FFDE59',m:'#FFF6D6',m2:'#F5CD3E',sk:'#EDC22F',i:'#141414',i2:'#3D3D3D',i3:'#525252',ln:'#141414',c:'#0F5CB0',cs:'#D6E9FB',oc:'#FFFFFF'},
+        d:{p:'#191919',m:'#232323',m2:'#2E2E2E',sk:'#111111',i:'#FFF3C4',i2:'#E8DCA8',i3:'#C4B878',ln:'#4A4A4A',c:'#74C0FC',cs:'#12315A',oc:'#0B2545'}},
+};
 
 /* ---------- 主题 ---------- */
-function applyTheme(){ const dark = S.settings.theme === 'dark' || (S.settings.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches); document.documentElement.classList.toggle('dark', dark); $('#themeToggle').textContent = dark ? '☀' : '☾'; applyPaper(); }
+function applyTheme(){
+  const t = THEMES[S.settings.uiTheme] || THEMES.warm;
+  const dark = !!t.alwaysDark || S.settings.theme === 'dark' || (S.settings.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.classList.toggle('dark', dark);
+  const v = t[dark ? 'd' : 'l'] || t.d, r = document.documentElement.style;
+  r.setProperty('--paper', v.p); r.setProperty('--surface', v.m); r.setProperty('--surface2', v.m2); r.setProperty('--surface-sunken', v.sk);
+  r.setProperty('--ink', v.i); r.setProperty('--ink2', v.i2); r.setProperty('--ink3', v.i3); r.setProperty('--ink4', v.i3);
+  r.setProperty('--line', v.ln); r.setProperty('--line-field', `color-mix(in srgb, ${v.i} ${dark?'16%':'14%'}, transparent)`);
+  r.setProperty('--clay', v.c); r.setProperty('--clay-deep', v.c); r.setProperty('--clay-soft', v.cs); r.setProperty('--on-clay', v.oc);
+  r.setProperty('--danger', dark ? '#F4A6A3' : '#9E2A2B'); r.setProperty('--danger-soft', dark ? '#472D35' : '#F9EAE8');
+  $('#themeToggle').textContent = dark ? '☀' : '☾';
+  applyPaper();
+}
+function openAppearance(){
+  const cur = S.settings.uiTheme || 'warm';
+  openSheet(`
+    <h3>外观主题</h3>
+    <div class="hint" style="margin-bottom:var(--s4);">色板来自 tingye-ios「设置 → 外观」；夜航、午夜巴黎、暗夜推理始终使用深色。</div>
+    <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:var(--s3);">
+      ${Object.entries(THEMES).map(([k,t]) => `
+        <button class="chip ${k===cur?'on':''}" data-theme="${k}" style="min-height:44px; display:flex; align-items:center; gap:6px; ${t.alwaysDark?'background:var(--surface2);':''}">
+          <span style="width:10px; height:10px; border-radius:50%; background:${t.l?t.l.p:t.d.p}; border:1px solid var(--line); flex:none;"></span>
+          <span style="width:10px; height:10px; border-radius:50%; background:${t.l?t.l.c:t.d.c}; flex:none;"></span>
+          <span style="font-size:12px; white-space:nowrap;">${t.n}</span>
+        </button>`).join('')}
+    </div>`);
+  $$('#sheetBody [data-theme]').forEach(b => b.onclick = () => {
+    S.settings.uiTheme = b.dataset.theme;
+    if (THEMES[b.dataset.theme].alwaysDark) S.settings.theme = 'dark';
+    saveSet(); applyTheme(); openAppearance();
+  });
+}
+$('#btnAppearance').onclick = openAppearance;
 function applyPaper(){ const p = PAPERS[S.settings.paper || 'paper']; const d = document.documentElement.classList.contains('dark'); const v = d ? p.d : p.l; const r = document.documentElement.style; r.setProperty('--rp-paper', v.p); r.setProperty('--rp-ink', v.i); r.setProperty('--rp-secondary', v.s); r.setProperty('--reader-fs', (S.settings.fontSize||17)+'px'); r.setProperty('--reader-lh', S.settings.lh||1.9); }
 $('#themeToggle').onclick = () => { S.settings.theme = document.documentElement.classList.contains('dark') ? 'light' : 'dark'; localStorage.setItem('ty-settings', JSON.stringify(S.settings)); applyTheme(); };
 
@@ -471,7 +543,13 @@ async function loadChapter(i){
   c.chapterIndex = i; c.sentences = data.sentences; c.title = data.title;
   $('#readerTitle').textContent = `${c.book.title} · ${data.title}`;
   $('#chTitle').textContent = data.title;
-  $('#chBody').innerHTML = data.sentences.map((s, si) => `<p data-si="${si}">${esc(s)}</p>`).join('');
+  $('#chBody').innerHTML = data.sentences.map((s, si) => `<p data-si="${si}" onclick="sentenceSheet(${si})">${esc(s)}</p>`).join('');
+  const ns = await api(`/notes?book=${encodeURIComponent(c.book.title)}`).catch(() => null);
+  if (ns) {
+    const mine = ns.notes.filter(n => n.chapter === data.title);
+    const hl = new Set(mine.filter(n => n.kind === 'highlight').map(n => n.quote));
+    $$('#chBody p').forEach(p => { if (hl.has(p.textContent)) p.classList.add('hl'); });
+  }
   const chs = (await api(`/books/${encodeURIComponent(c.book.title)}/chapters`)).chapters;
   $('#barPos').textContent = `第 ${i+1} / ${chs.length} 章`;
   const pct = Math.round((i+1) / chs.length * 100);
@@ -535,51 +613,139 @@ function openMore(){
 }
 function toggleFollow(){ S.settings.follow = !S.settings.follow; saveSet(); openMore(); }
 
-/* ---------- 听书（Web Speech，离线系统声音；逐句跟读；读听分离） ---------- */
+/* ---------- 句子摘记（点选句子 → 划线 / 书签 / 笔记，沿用 tingye「摘记」契约） ---------- */
+function sentenceSheet(si){
+  const c = S.cur; if (!c) return;
+  const p = $(`p[data-si="${si}"]`); const quote = p ? p.textContent : '';
+  openSheet(`
+    <h3>摘记</h3>
+    <div class="note-card" style="margin-bottom:var(--s4);"><div class="q" style="font-size:15px;">「${esc(quote)}」</div>
+      <div class="src">${esc(c.book.title)} · ${esc(c.title)} · 第 ${si+1} 句</div></div>
+    <div style="display:flex; gap:var(--s3); margin-bottom:var(--s4);">
+      <button class="btn btn-clay" onclick="doNote('highlight', '')">划线</button>
+      <button class="btn btn-secondary" onclick="doNote('bookmark', '')">书签</button>
+    </div>
+    <input class="field" id="noteText" placeholder="写一句笔记（可留空，直接回车保存）" onkeydown="if(event.key==='Enter')doNote('note', this.value)">
+    <button class="btn btn-primary" style="width:100%;" onclick="doNote('note', $('#noteText').value)">保存笔记</button>`);
+}
+async function doNote(kind, note){
+  const c = S.cur; if (!c) return;
+  const quote = ($('.sheet .q')?.textContent || '').replace(/^「|」$/g, '');
+  try {
+    await api(`/notes?book=${encodeURIComponent(c.book.title)}`, {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({chapter: c.title, quote, note: note || '', kind: kind === 'note' ? 'highlight' : kind})});
+    if (kind !== 'bookmark') { const idx = c.sentences.indexOf(quote); if (idx >= 0) { const pp = $(`p[data-si="${idx}"]`); if (pp) pp.classList.add('hl'); } }
+    closeSheet(); toast(kind === 'bookmark' ? '已加书签' : kind === 'note' ? '已存笔记' : '已划线');
+  } catch(e){ toast(e.message); }
+}
+
+/* ---------- 听书（系统声音 Web Speech / 云语音 API 双来源；逐句跟读；读听分离） ---------- */
 async function startListenFromHere(){
-  closeSheet();
-  const c = S.cur; if (!c || !c.sentences.length) return;
+  closeSheet(); const c = S.cur; if (!c || !c.sentences.length) return;
   const si = [...$('#chBody').children].findIndex(p => p.getBoundingClientRect().top > 80);
   startTTS(Math.max(0, si));
 }
 function startTTS(startIdx = 0){
   const c = S.cur; if (!c) return;
   stopTTS(true);
-  S.tts.on = true; S.tts.q = c.sentences; S.tts.idx = startIdx;
+  S.tts.on = true; S.tts.q = c.sentences; S.tts.idx = startIdx; S.tts.cache = new Map(); S.cloudOK = true;
   $('#mini').classList.remove('hidden');
   $('#miniTitle').textContent = `${c.book.title} · ${c.title}`;
   $('#miniToggle').textContent = '⏸';
   playNext();
 }
-function playNext(){
+function markFollow(idx){
+  $$('#chBody p').forEach(p => p.classList.remove('follow'));
+  const p = $(`p[data-si="${idx}"]`); if (p) { p.classList.add('follow'); if (S.settings.follow) p.scrollIntoView({block:'center', behavior:'smooth'}); }
+  api(`/books/${encodeURIComponent(S.cur.book.title)}/listen-position`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({chapter: S.cur.title, sentence: idx})}).catch(()=>{});
+}
+async function getAudio(idx){
+  const t = S.tts, key = `${S.cur.title}:${idx}`;
+  if (t.cache.has(key)) return t.cache.get(key);
+  const r = await fetch('/api/tts/synthesize', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({text: t.q[idx]})});
+  if (!r.ok) throw new Error((await r.json().catch(()=>({}))).detail || r.status);
+  const url = URL.createObjectURL(await r.blob());
+  t.cache.set(key, url); return url;
+}
+function speakSystem(){
   const t = S.tts; if (!t.on || t.idx >= t.q.length) { stopTTS(); return; }
+  t.mode = 'system';
   const u = new SpeechSynthesisUtterance(t.q[t.idx]);
   u.lang = 'zh-CN'; u.rate = S.settings.rate || 1;
-  u.onstart = () => {
-    $$('#chBody p').forEach(p => p.classList.remove('follow'));
-    const p = $(`p[data-si="${t.idx}"]`); if (p) { p.classList.add('follow'); if (S.settings.follow) p.scrollIntoView({block:'center', behavior:'smooth'}); }
-    api(`/books/${encodeURIComponent(S.cur.book.title)}/listen-position`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({chapter: S.cur.title, sentence: t.idx})}).catch(()=>{});
-  };
   u.onend = () => { t.idx++; if (t.on) playNext(); };
   speechSynthesis.speak(u);
+}
+async function playNext(){
+  const t = S.tts; if (!t.on || t.idx >= t.q.length) { stopTTS(); return; }
+  markFollow(t.idx);
+  if (S.settings.ttsSource === 'cloud' && S.cloudOK) {
+    t.mode = 'cloud';
+    try {
+      const url = await getAudio(t.idx);
+      if (!t.on) return;
+      if (t.audio) t.audio.pause();
+      const a = new Audio(url); t.audio = a;
+      a.onended = () => { t.idx++; if (t.on) playNext(); };
+      await a.play();
+      if (t.idx + 1 < t.q.length) getAudio(t.idx + 1).catch(()=>{}); /* tingye 云语音预取口径：预取下一句 */
+    } catch(e) {
+      S.cloudOK = false; t.mode = 'system';
+      toast('云语音不可用，已回退系统声音：' + e.message);
+      speakSystem();
+    }
+  } else {
+    speakSystem();
+  }
   if (t.sleep) { clearTimeout(t.timer); t.timer = setTimeout(() => { stopTTS(); toast('睡眠定时：已停止朗读'); }, t.sleep * 60000); }
 }
-function pauseTTS(){ if (!S.tts.on) return; speechSynthesis.pause(); S.tts.on = false; $('#miniToggle').textContent = '▶'; }
-function resumeTTS(){ if (S.tts.on) return; S.tts.on = true; speechSynthesis.resume(); $('#miniToggle').textContent = '⏸'; }
-function stopTTS(silent){ speechSynthesis.cancel(); S.tts.on = false; S.tts.idx = 0; clearTimeout(S.tts.timer); $('#mini').classList.add('hidden'); $$('#chBody p').forEach(p => p.classList.remove('follow')); if (!silent) toast('已停止朗读'); }
+function pauseTTS(){ const t = S.tts; if (!t.on) return; if (t.mode === 'cloud' && t.audio) t.audio.pause(); else speechSynthesis.pause(); t.on = false; $('#miniToggle').textContent = '▶'; }
+function resumeTTS(){ const t = S.tts; if (t.on) return; t.on = true; if (t.mode === 'cloud' && t.audio) t.audio.play(); else speechSynthesis.resume(); $('#miniToggle').textContent = '⏸'; }
+function stopTTS(silent){
+  speechSynthesis.cancel();
+  const t = S.tts; t.on = false; t.idx = 0; t.mode = 'system'; clearTimeout(t.timer);
+  if (t.audio) { t.audio.pause(); t.audio = null; }
+  if (t.cache) { t.cache.forEach(u => URL.revokeObjectURL(u)); t.cache = new Map(); }
+  $('#mini').classList.add('hidden'); $$('#chBody p').forEach(p => p.classList.remove('follow')); if (!silent) toast('已停止朗读');
+}
 $('#btnListen').onclick = () => startListenFromHere();
 $('#miniToggle').onclick = () => S.tts.on ? pauseTTS() : resumeTTS();
 $('#miniOpen').onclick = () => openSheet(`
   <h3>听书</h3>
   <div class="meta" style="color:var(--ink3); font-size:13px; margin-bottom:var(--s4);">${esc(S.cur ? S.cur.book.title + ' · ' + S.cur.title : '')} · 读 ${esc(S.cur?.book.readingPosition?.chapter||'—')} · 听 ${esc(S.cur?.book.listeningPosition?.chapter||'—')}</div>
-  <div style="font-size:13px; color:var(--ink3); margin-bottom:var(--s2);">语速</div>
-  <div class="chips">${[0.75,1,1.25,1.5,2].map(r => `<button class="chip ${(!S.settings.rate||S.settings.rate===1)=== (r===1)?'':''} ${S.settings.rate===r?'on':''}" data-r="${r}">${r}×</button>`).join('')}</div>
+  <div style="font-size:13px; color:var(--ink3); margin-bottom:var(--s2);">声音来源</div>
+  <div class="chips">
+    <button class="chip ${S.settings.ttsSource!=='cloud'?'on':''}" data-src="system">系统声音（离线）</button>
+    <button class="chip ${S.settings.ttsSource==='cloud'?'on':''}" data-src="cloud">云语音 API</button>
+    <button class="chip" onclick="openVoiceSettings()">声音设置…</button>
+  </div>
+  <div style="font-size:13px; color:var(--ink3); margin-top:var(--s3); margin-bottom:var(--s2);">语速（系统声音生效）</div>
+  <div class="chips">${[0.75,1,1.25,1.5,2].map(r => `<button class="chip ${S.settings.rate===r?'on':''}" data-r="${r}">${r}×</button>`).join('')}</div>
   <div style="font-size:13px; color:var(--ink3); margin:var(--s3) 0 var(--s2);">睡眠定时</div>
   <div class="chips">${[0,15,30,60].map(m => `<button class="chip ${S.tts.sleep===m?'on':''}" data-m="${m}">${m?m+' 分钟':'关'}</button>`).join('')}</div>
   <button class="btn btn-clay" style="width:100%; margin-top:var(--s4);" onclick="startTTS(0)">${S.tts.on?'重新播放':'播放本章'}</button>
   <button class="btn btn-secondary" style="width:100%; margin-top:var(--s3);" onclick="stopTTS(); closeSheet();">结束听书</button>`);
+async function openVoiceSettings(){
+  const c = await api('/tts/config').catch(() => ({baseUrl:'', model:'tts-1', voice:'alloy', hasKey:false}));
+  openSheet(`
+    <h3>声音设置</h3>
+    <div class="hint" style="margin-bottom:var(--s4);">兼容 OpenAI /audio/speech 的自定义 TTS 服务（tingye 同口径）：填自己的服务地址与密钥，费用由服务商决定；密钥只存在服务端，不进备份快照。</div>
+    <input class="field" id="vBaseUrl" placeholder="服务地址，如 https://api.example.com/v1" value="${esc(c.baseUrl||'')}">
+    <input class="field" id="vKey" type="password" placeholder="API Key${c.hasKey?'（已保存，留空则不修改）':''}">
+    <input class="field" id="vModel" placeholder="模型（默认 tts-1）" value="${esc(c.model||'tts-1')}">
+    <input class="field" id="vVoice" placeholder="音色（默认 alloy）" value="${esc(c.voice||'alloy')}">
+    <button class="btn btn-primary" style="width:100%; margin-top:var(--s3);" onclick="saveVoiceSettings()">保存配置</button>`);
+}
+async function saveVoiceSettings(){
+  try {
+    await api('/tts/config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+      baseUrl: $('#vBaseUrl').value.trim(), apiKey: $('#vKey').value.trim(), model: $('#vModel').value.trim() || 'tts-1', voice: $('#vVoice').value.trim() || 'alloy'})});
+    closeSheet(); toast('云语音配置已保存');
+  } catch(e){ toast(e.message); }
+}
 $$('#miniOpen') && (document.addEventListener('click', e => {
-  const chip = e.target.closest('.chip[data-r]'); if (chip) { S.settings.rate = +chip.dataset.r; saveSet(); $$('.chip[data-r]').forEach(x=>x.classList.toggle('on', x===chip)); if (S.tts.on) { speechSynthesis.cancel(); S.tts.idx = Math.max(0, S.tts.idx); playNext(); } return; }
+  const src = e.target.closest('.chip[data-src]');
+  if (src) { S.settings.ttsSource = src.dataset.src; saveSet(); $$('.chip[data-src]').forEach(x=>x.classList.toggle('on', x===src)); if (S.tts.on) { speechSynthesis.cancel(); if (S.tts.audio) { S.tts.audio.pause(); S.tts.audio = null; } S.cloudOK = true; playNext(); } return; }
+  const chip = e.target.closest('.chip[data-r]'); if (chip) { S.settings.rate = +chip.dataset.r; saveSet(); $$('.chip[data-r]').forEach(x=>x.classList.toggle('on', x===chip)); if (S.tts.on && S.tts.mode !== 'cloud') { speechSynthesis.cancel(); playNext(); } return; }
   const sm = e.target.closest('.chip[data-m]'); if (sm) { S.tts.sleep = +sm.dataset.m; $$('.chip[data-m]').forEach(x=>x.classList.toggle('on', x===sm)); if (S.tts.on && S.tts.sleep) playNext(); }
 }));
 
@@ -626,7 +792,21 @@ async function renderMe(){
   for (let i = 0; i < first; i++) cells += '<div class="d"></div>';
   for (let d = 1; d <= dim; d++) cells += `<div class="d ${map[d]?'read':''} ${cal.today===d?'today':''}">${d}${map[d]?`<span class="m">${map[d]}分</span>`:''}</div>`;
   $('#cal').innerHTML = cells;
+  try {
+    const ss = (await api('/sessions')).sessions;
+    $('#sessionRows').innerHTML = ss.length ? ss.map(s => `
+      <div class="row" style="cursor:default;">
+        <div class="cover sm">${esc((s.bookTitle||'?')[0])}</div>
+        <div class="grow"><div class="title">${esc(s.bookTitle)}</div><div class="meta">${esc((s.end||'').slice(0,16).replace('T',' '))}</div></div>
+        <span class="seal-badge">${s.minutes} 分钟</span>
+      </div>`).join('') : '<div class="empty" style="padding:var(--s5);"><p>还没有阅读记录</p></div>';
+  } catch(e){ $('#sessionRows').innerHTML = '<div class="empty" style="padding:var(--s5);"><p>还没有阅读记录</p></div>'; }
 }
+$('#btnExportStats').onclick = async () => {
+  try { const r = await api('/stats/export'); const blob = new Blob([r.markdown], {type:'text/markdown'});
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = '阅读足迹.md'; a.click(); toast('已导出阅读足迹'); }
+  catch(e){ toast(e.message); }
+};
 $('#btnSaveGoal').onclick = async () => { try { await api('/goal', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({minutes: +$('#goalInput').value})}); toast('目标已保存'); renderMe(); renderHome(); } catch(e){ toast(e.message); } };
 
 /* ---------- 备份 ---------- */

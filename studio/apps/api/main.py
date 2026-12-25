@@ -1,4 +1,12 @@
-"""听页·阅读知识库 API v1.1 —— 对照 tingye-ios 修复完善。
+"""听页·阅读知识库 API v1.3 —— 对照 tingye-ios 修复完善。
+
+新增（v1.3）：
+- API 云听书：兼容 OpenAI `/audio/speech` 的自定义 TTS 服务（tingye-ios 同口径），
+  用户自己的服务地址 + 密钥；密钥仅存本机 meta，不进备份快照、不回显
+
+新增（v1.2）：
+- 12 套应用主题（tingye-ios Theme.swift 色板，前端呈现）
+- 逐次阅读记录：GET /api/sessions、GET /api/stats/export
 
 新增（v1.1）：
 - 导入：TXT/Markdown 直读，EPUB 用 zipfile+XML 解析章节（纯标准库）
@@ -15,11 +23,13 @@ import os
 import re
 import uuid
 import zipfile
+import urllib.request
+import urllib.error
 from datetime import datetime, timezone, date, timedelta
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi import FastAPI, HTTPException, UploadFile, File, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -29,7 +39,7 @@ FILES = {"library": "library.json", "notes": "notes.json", "sessions": "sessions
 BACKUP_FORMAT = "tingye-backup-v1"
 SEARCH_LIMIT = 200  # tingye 口径：全书前 200 处命中
 
-app = FastAPI(title="听页·阅读知识库", version="1.1.0")
+app = FastAPI(title="听页·阅读知识库", version="1.3.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
@@ -153,11 +163,22 @@ class ListenPosIn(BaseModel):
     sentence: int
 
 
+class TTSConfigIn(BaseModel):
+    baseUrl: str = ""
+    apiKey: str = ""
+    model: str = "tts-1"
+    voice: str = "alloy"
+
+
+class TTSSpeakIn(BaseModel):
+    text: str
+
+
 # ---------- 基础 ----------
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "app": "tingye-vibe-app", "version": "1.1.0", "time": _now()}
+    return {"ok": True, "app": "tingye-vibe-app", "version": "1.3.0", "time": _now()}
 
 
 @app.get("/api/books")
@@ -415,6 +436,27 @@ def _stats_core():
     return done, today, pd, streak
 
 
+@app.get("/api/sessions")
+def list_sessions(limit: int = 30):
+    """逐次阅读记录（ tingye「阅读足迹 · 逐次记录」口径）：只含已结束会话，最近在前。"""
+    done = [s for s in _load("sessions")["sessions"] if s.get("end")]
+    done.sort(key=lambda s: s["end"], reverse=True)
+    return {"count": len(done), "sessions": done[: max(1, limit)]}
+
+
+@app.get("/api/stats/export")
+def stats_export():
+    """导出阅读足迹逐次记录（Markdown）。"""
+    done, today, pd, streak = _stats_core()
+    done.sort(key=lambda s: s["end"], reverse=True)
+    lines = ["# 阅读足迹 · 逐次记录", "",
+             f"累计 {sum(s['minutes'] for s in done)} 分钟 · 连续 {streak} 天 · {len(done)} 次", ""]
+    for s in done:
+        start = s["start"][:16].replace("T", " ")
+        lines.append(f"- **{s['bookTitle']}** · {start} · {s['minutes']} 分钟")
+    return {"markdown": "\n".join(lines).strip() + "\n", "count": len(done)}
+
+
 @app.get("/api/stats")
 def stats():
     done, today, pd, streak = _stats_core()
@@ -448,15 +490,66 @@ def set_goal(g: GoalIn):
     meta = _load("meta")
     meta["goalMinutes"] = max(1, g.minutes)
     _save("meta", meta)
-    return meta
+    return {"goalMinutes": meta["goalMinutes"]}
+
+
+# ---------- 云听书（兼容 OpenAI `/audio/speech` 的自定义 TTS，tingye-ios 同口径；密钥不进快照、不回显） ----------
+
+def _tts_cfg() -> dict:
+    c = _load("meta").get("tts", {})
+    return c if isinstance(c, dict) else {}
+
+
+@app.get("/api/tts/config")
+def tts_config():
+    c = _tts_cfg()
+    return {"baseUrl": c.get("baseUrl", ""), "model": c.get("model", "tts-1"),
+            "voice": c.get("voice", "alloy"), "hasKey": bool(c.get("apiKey"))}
+
+
+@app.post("/api/tts/config")
+def set_tts_config(t: TTSConfigIn):
+    meta = _load("meta")
+    c = _tts_cfg()
+    c.update({"baseUrl": (t.baseUrl or "").rstrip("/"), "model": t.model or "tts-1", "voice": t.voice or "alloy"})
+    if t.apiKey:
+        c["apiKey"] = t.apiKey
+    meta["tts"] = c
+    _save("meta", meta)
+    return {"ok": True, "hasKey": bool(c.get("apiKey"))}
+
+
+@app.post("/api/tts/synthesize")
+def tts_speak(s: TTSSpeakIn):
+    c = _tts_cfg()
+    if not c.get("baseUrl"):
+        raise HTTPException(400, "尚未配置云语音服务地址，请先在「声音设置」填写")
+    req = urllib.request.Request(
+        c["baseUrl"].rstrip("/") + "/audio/speech",
+        data=json.dumps({"model": c.get("model", "tts-1"), "voice": c.get("voice", "alloy"),
+                         "input": s.text, "response_format": "mp3"}).encode("utf-8"),
+        method="POST",
+        headers={"Content-Type": "application/json", "Authorization": "Bearer " + c.get("apiKey", "")})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            audio = r.read()
+    except urllib.error.HTTPError as e:
+        raise HTTPException(502, f"云语音服务返回 {e.code}：{e.read()[:200].decode('utf-8', 'ignore')}")
+    except Exception as e:
+        raise HTTPException(502, f"无法连接云语音服务：{e}")
+    if not audio:
+        raise HTTPException(502, "云语音服务返回空音频")
+    return Response(content=audio, media_type="audio/mpeg")
 
 
 # ---------- 备份（沿用 tingye 手动快照语义） ----------
 
 @app.get("/api/backup/export")
 def backup_export():
+    """快照不携带云语音密钥（tingye 同样只在设备本地保存密钥）。"""
+    meta = {k: v for k, v in _load("meta").items() if k != "tts"}
     return {"format": BACKUP_FORMAT, "exportedAt": _now(),
-            "library": _load("library"), "notes": _load("notes"), "sessions": _load("sessions"), "meta": _load("meta")}
+            "library": _load("library"), "notes": _load("notes"), "sessions": _load("sessions"), "meta": meta}
 
 
 @app.post("/api/backup/import")
@@ -487,7 +580,11 @@ async def backup_import(file: UploadFile = File(...)):
     if "sessions" in payload:
         _save("sessions", payload["sessions"])
     if "meta" in payload:
-        _save("meta", payload["meta"])
+        meta = payload["meta"]
+        local_tts = _tts_cfg()  # 快照不带密钥：恢复时保留本机云语音配置
+        if local_tts:
+            meta["tts"] = local_tts
+        _save("meta", meta)
     return {"ok": True, "replaced": replaced, "count": len(incoming)}
 
 

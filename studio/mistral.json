@@ -2,12 +2,21 @@
   "schemaVersion": 2,
   "kind": "app",
   "name": "tingye-app",
+  "deployment": {
+    "organizationId": "89e28c45-d370-4aa5-80c7-ad249be3e2c9",
+    "workspaceId": "d02f2b1b-cbe2-46b7-ab19-a91c688bcafb",
+    "appId": "01a2abcb-d93a-760c-8f9a-d4982ffd9e3b"
+  },
   "modules": [
     {
       "type": "app",
       "name": "api",
       "path": "apps/api",
-      "routes": [{ "path": "/" }],
+      "routes": [
+        {
+          "path": "/"
+        }
+      ],
       "port": 3000,
       "serve": "server",
       "runtime": "python",
@@ -17,7 +26,7 @@
         "target": "api"
       },
       "deploy": {
-        "startCommand": "uv run --frozen --no-dev --no-sync uvicorn api.main:app --host \"$HOST\" --port \"$PORT\" --proxy-headers"
+        "startCommand": "python -m uvicorn main:app --host \"$HOST\" --port \"$PORT\" --proxy-headers"
       }
     }
   ]
