@@ -1,0 +1,8 @@
+{
+  "name": "tingye-reader",
+  "description": "听页·阅读知识库：书库、阅读进度（读听分离）、摘记与阅读统计，视觉遵循 tingye-ios「暖纸」设计系统。Tingye Reader: library, notes, reading stats in the warm-paper design language.",
+  "version": "1.0.1",
+  "author": { "name": "shatianrui", "url": "https://github.com/shatianrui" },
+  "license": "MIT",
+  "keywords": ["reading", "library", "notes", "tingye", "warm-paper", "vibe"]
+}
