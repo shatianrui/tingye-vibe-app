@@ -1,0 +1,12 @@
+# 听页·阅读知识库 API —— Mistral Apps 构建目标
+# 布局约定：main.py 位于 /app/apps/api（parents[2] = /app），静态前端位于 /app/static，
+# 与 studio/apps/api/main.py 的 _STATIC = parents[2]/"static" 挂载路径一致。
+FROM python:3.12-slim AS api
+WORKDIR /app
+COPY apps/api/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY apps/api/main.py ./apps/api/main.py
+COPY apps/api/static ./static
+ENV PYTHONPATH=/app/apps/api
+EXPOSE 3000
+CMD ["sh", "-c", "python -m uvicorn main:app --host ${HOST:-0.0.0.0} --port ${PORT:-3000} --proxy-headers"]
