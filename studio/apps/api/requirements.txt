@@ -2,3 +2,8 @@ fastapi>=0.115
 uvicorn>=0.30
 pydantic>=2.7
 python-multipart>=0.0.9
+bleach>=6.2,<7
+Markdown>=3.7,<4
+pypdfium2>=4.30,<6
+Pillow>=11,<13
+lzfse==0.4.2.post1

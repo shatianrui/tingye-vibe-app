@@ -1,32 +1,36 @@
-"""听页·阅读知识库 API v1.1 —— 对照 tingye-ios 修复完善。
-
-新增（v1.1）：
-- 导入：TXT/Markdown 直读，EPUB 用 zipfile+XML 解析章节（纯标准库）
-- 正文阅读：章节列表 / 章正文（按句切分，位置协议「章+句」沿用 tingye）
-- 书内搜索：全文搜索，上限 200 命中（沿用 tingye 口径），含上下文
-- 听书位置独立保存（读听分离）
-- 备份：整库导出 JSON / 导入校验合并（只替换同名书，其余保留 —— 沿用 tingye 快照语义）
-- 阅读目标（每日分钟）、统计日历（月格数据）、隐藏书籍
-- 统计口径沿用 tingye：首页只取纯阅读会话
-"""
+"""听页书库、阅读位置、摘记和统计 API。"""
+import asyncio
+import base64
+from contextlib import asynccontextmanager
+import hmac
 import html
 import io
 import json
 import os
 import posixpath
 import re
+import secrets
+import time
 import uuid
 import zipfile
 from datetime import datetime, timezone, date, timedelta
 from pathlib import Path
 from typing import Literal
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree as ET
 
-from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi import FastAPI, HTTPException, UploadFile, File, Header, Request, Response
+from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from .native_backup import convert_native_backup, decode_backup
+from .publications import (
+    IMAGE_TYPES, MAX_UPLOAD, SUPPORTED_FORMATS, check_archive, image_data, is_image_data,
+    markdown_html, mobi_html, parse_comic, parse_docx, parse_pdf, render_pdf_page, safe_document,
+)
 
 _DEFAULT_DATA_DIR = Path(__file__).resolve().parent / "data"
 DATA_DIR = Path(os.environ.get("TINGYE_DATA_DIR", _DEFAULT_DATA_DIR))
@@ -34,8 +38,46 @@ FILES = {"library": "library.json", "notes": "notes.json", "sessions": "sessions
 BACKUP_FORMAT = "tingye-backup-v1"
 SEARCH_LIMIT = 200  # tingye 口径：全书前 200 处命中
 
-app = FastAPI(title="听页·阅读知识库", version="1.1.0")
+@asynccontextmanager
+async def lifespan(app):
+    app.state.write_lock = asyncio.Lock()
+    app.state.transfer_tokens = {}
+    app.state.unlock_sessions = {}
+    app.state.unlock_attempts = {}
+    yield
+
+
+app = FastAPI(title="听页·阅读知识库", version="1.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+LOCK_COOKIE = "tingye_unlock"
+LOCK_EXEMPT = {"/api/health", "/api/privacy", "/api/privacy/unlock", "/api/transfer/import"}
+
+
+def _app_password():
+    return os.environ.get("TINGYE_APP_PASSWORD", "")
+
+
+def _unlocked(request):
+    if not _app_password():
+        return True
+    token = request.cookies.get(LOCK_COOKIE, "")
+    return request.app.state.unlock_sessions.get(token, 0) > time.monotonic()
+
+
+@app.middleware("http")
+async def serialize_updates(request: Request, call_next):
+    if request.url.path.startswith("/api/"):
+        async with request.app.state.write_lock:
+            if request.url.path not in LOCK_EXEMPT and not _unlocked(request):
+                return JSONResponse({"detail": "书库已锁定"}, status_code=401)
+            if _app_password() and request.method in {"POST", "PATCH", "DELETE"}:
+                origin = request.headers.get("origin")
+                if origin and urlsplit(origin).netloc != request.headers.get("host"):
+                    return JSONResponse({"detail": "仅允许从本站操作书库"}, status_code=403)
+            return await call_next(request)
+    return await call_next(request)
 
 
 def _data_dir() -> Path:
@@ -60,7 +102,6 @@ def _load(kind: str) -> dict:
         "meta": {"goalMinutes": 30},
     }
     if not p.exists():
-        _save(kind, defaults[kind])
         return defaults[kind]
     with p.open("r", encoding="utf-8") as f:
         return json.load(f)
@@ -105,7 +146,9 @@ def _find(lib: dict, ref: str):
 
 
 def _book_summary(book: dict) -> dict:
-    out = {k: v for k, v in book.items() if k != "chapters"}
+    out = {k: v for k, v in book.items() if k not in {"chapters", "pdf"}}
+    if not is_image_data(out.get("cover")):
+        out.pop("cover", None)
     out["chapterCount"] = len(book.get("chapters") or [])
     return out
 
@@ -165,9 +208,10 @@ def _extract_html_text(raw: str) -> tuple[str, str]:
     return title, text
 
 
-def parse_epub(data: bytes) -> list[dict]:
+def parse_epub(data: bytes, metadata: dict | None = None) -> list[dict]:
     """纯标准库解析 EPUB：container.xml → OPF → spine 顺序读章节，剥离 HTML 标签。"""
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        check_archive(zf)
         names = set(zf.namelist())
         if "META-INF/container.xml" not in names:
             raise ValueError("缺少 META-INF/container.xml")
@@ -181,14 +225,33 @@ def parse_epub(data: bytes) -> list[dict]:
         opf = ET.fromstring(zf.read(opf_path))
         base = opf_path.rsplit("/", 1)[0] + "/" if "/" in opf_path else ""
 
+        if metadata is not None:
+            for el in opf.iter():
+                tag = _local_tag(el)
+                if tag in {"title", "creator"} and (el.text or "").strip():
+                    metadata.setdefault(tag, el.text.strip())
+        cover_id = next((el.get("content") for el in opf.iter()
+                         if _local_tag(el) == "meta" and el.get("name") == "cover"), None)
         manifest = {}
         spine = []
         for el in opf.iter():
             tag = _local_tag(el)
             if tag == "item" and el.get("id") and el.get("href"):
                 manifest[el.get("id")] = el.get("href")
+                if "cover-image" in el.get("properties", "").split():
+                    cover_id = el.get("id")
             elif tag == "itemref" and el.get("idref"):
                 spine.append(el.get("idref"))
+
+        def resolve_image(src, directory):
+            if urlsplit(src).scheme or urlsplit(src).netloc:
+                return ""
+            path = posixpath.normpath(posixpath.join(directory, unquote(urlsplit(src).path))).lstrip("/")
+            suffix = Path(path).suffix.lower()
+            return image_data(zf.read(path), suffix) if path in names and suffix in IMAGE_TYPES else ""
+
+        if metadata is not None and cover_id in manifest:
+            metadata["cover"] = resolve_image(manifest[cover_id], base)
 
         chapters = []
         for idref in spine:
@@ -203,8 +266,14 @@ def parse_epub(data: bytes) -> list[dict]:
                 continue
             raw = _decode_text(zf.read(entry_path))
             title, text = _extract_html_text(raw)
-            if text:
-                chapters.append({"title": title or Path(href_clean).stem, "text": text})
+            def embed_image(match):
+                src = resolve_image(html.unescape(match[3]), posixpath.dirname(entry_path))
+                return match[1] + '"' + src + '"'
+
+            markup = re.sub(r"""(<img\b[^>]*?\s+src\s*=\s*)(["'])(.*?)\2""", embed_image, raw, flags=re.I | re.S)
+            original = safe_document(markup)
+            if text or "<img" in original:
+                chapters.append({"title": title or Path(href_clean).stem, "text": text, "html": original})
     return chapters
 
 
@@ -219,16 +288,35 @@ class BookIn(BaseModel):
 
 
 class ProgressIn(BaseModel):
+    sentence: int | None = None
+    chapterIndex: int | None = None
     percent: int | None = None
     chapter: str | None = None
     page: int | None = None
 
 
 class NoteIn(BaseModel):
+    chapterIndex: int | None = Field(default=None, ge=0)
+    sentence: int | None = Field(default=None, ge=0)
+    color: Literal["yellow", "clay", "blue", "pink", "purple"] = "yellow"
+    style: Literal["background", "underline", "wavy"] = "underline"
     chapter: str = ""
     quote: str
     note: str = ""
     kind: Literal["highlight", "bookmark"] = "highlight"
+
+
+class BookUpdate(BaseModel):
+    title: str | None = Field(default=None, max_length=300)
+    author: str | None = Field(default=None, max_length=300)
+    group: str | None = Field(default=None, max_length=120)
+    finished: bool | None = None
+
+
+class ActivityIn(BaseModel):
+    kind: Literal["reading", "listening"]
+    seconds: int = Field(ge=1, le=15)
+    tick: str = Field(min_length=1, max_length=80)
 
 
 class GoalIn(BaseModel):
@@ -240,11 +328,58 @@ class HideIn(BaseModel):
 
 
 class ListenPosIn(BaseModel):
+    chapterIndex: int | None = None
     chapter: str
     sentence: int
 
 
 # ---------- 基础 ----------
+
+class UnlockIn(BaseModel):
+    password: str = Field(max_length=256)
+
+
+@app.get("/api/privacy")
+def privacy_state(request: Request):
+    return JSONResponse({"enabled": bool(_app_password()), "unlocked": _unlocked(request)},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/privacy/unlock")
+def unlock_app(request: Request, response: Response, attempt: UnlockIn):
+    password = _app_password()
+    if not password:
+        return {"unlocked": True}
+    now = time.monotonic()
+    attempts = request.app.state.unlock_attempts
+    for host in [host for host, (_, expiry) in attempts.items() if expiry <= now]:
+        del attempts[host]
+    host = request.client.host if request.client else "unknown"
+    count, expiry = attempts.get(host, (0, now + 60))
+    if count >= 8:
+        raise HTTPException(429, "尝试次数过多，请稍后重试")
+    if not hmac.compare_digest(password.encode(), attempt.password.encode()):
+        attempts[host] = (count + 1, expiry)
+        raise HTTPException(401, "口令错误")
+    attempts.pop(host, None)
+    sessions = request.app.state.unlock_sessions
+    for token in [token for token, expiry in sessions.items() if expiry <= now]:
+        del sessions[token]
+    sessions.pop(request.cookies.get(LOCK_COOKIE, ""), None)
+    session = secrets.token_urlsafe(32)
+    sessions[session] = now + 12 * 3600
+    response.set_cookie(LOCK_COOKIE, session, max_age=12 * 3600, httponly=True,
+                        secure=request.url.scheme == "https", samesite="strict")
+    response.headers["Cache-Control"] = "no-store"
+    return {"unlocked": True}
+
+
+@app.post("/api/privacy/lock")
+def lock_app(request: Request, response: Response):
+    request.app.state.unlock_sessions.pop(request.cookies.get(LOCK_COOKIE, ""), None)
+    response.delete_cookie(LOCK_COOKIE)
+    return {"unlocked": False}
+
 
 @app.get("/api/health")
 def health():
@@ -295,7 +430,7 @@ def _normalize_book(nb: dict) -> dict:
     prog = nb.get("progress") if isinstance(nb.get("progress"), dict) else {}
     rpos = nb.get("readingPosition") if isinstance(nb.get("readingPosition"), dict) else {}
     lpos = nb.get("listeningPosition") if isinstance(nb.get("listeningPosition"), dict) else {}
-    return {
+    result = {
         "id": str(nb.get("id") or ("b_" + uuid.uuid4().hex[:12])),
         "title": str(nb["title"]).strip(),
         "author": str(nb.get("author") or ""),
@@ -320,6 +455,21 @@ def _normalize_book(nb: dict) -> dict:
         "chapters": nb.get("chapters") if isinstance(nb.get("chapters"), list) else [],
         "hidden": bool(nb.get("hidden", False)),
     }
+    for key in ("group", "lastReadAt", "finished", "pdf", "cover"):
+        if key in nb:
+            result[key] = nb[key]
+    for name in ("readingPosition", "listeningPosition"):
+        raw = nb.get(name)
+        if isinstance(raw, dict) and isinstance(raw.get("chapterIndex"), int):
+            result[name]["chapterIndex"] = max(0, raw["chapterIndex"])
+    for chapter in result["chapters"]:
+        if not isinstance(chapter, dict) or not isinstance(chapter.get("title"), str) or not isinstance(chapter.get("text"), str):
+            raise ValueError("章节格式无效")
+        if "html" in chapter:
+            chapter["html"] = safe_document(chapter["html"])
+        if "image" in chapter and not is_image_data(chapter["image"]):
+            raise ValueError("图片格式无效")
+    return result
 
 
 @app.post("/api/books")
@@ -336,35 +486,62 @@ def add_book(b: BookIn):
     return _book_summary(book)
 
 
+def _import_publication(ext, data, title):
+    metadata = {}
+    if ext == "epub":
+        return parse_epub(data, metadata), metadata
+    if ext == "txt":
+        return parse_txt(data), metadata
+    if ext in {"md", "markdown", "htm", "html", "docx", "mobi", "azw", "azw3"}:
+        if ext == "docx":
+            raw = parse_docx(data)
+        elif ext in {"mobi", "azw", "azw3"}:
+            raw = mobi_html(data)
+        else:
+            raw = _decode_text(data)
+            if ext in {"md", "markdown"}:
+                raw = markdown_html(raw)
+        parts = re.split(r"<mbp:pagebreak[^>]*>|</html>", raw, flags=re.I)
+        chapters = []
+        for part in parts:
+            heading, text = _extract_html_text(part)
+            document = safe_document(part)
+            if text or "<img" in document:
+                chapters.append({"title": heading or (title if not chapters else f"第 {len(chapters) + 1} 章"),
+                                 "text": text, "html": document})
+        return chapters, metadata
+    if ext == "pdf":
+        return parse_pdf(data), {"pdf": base64.b64encode(data).decode("ascii")}
+    if ext in {"cbz", "cbt", "zip"}:
+        chapters = parse_comic(data, tar=ext == "cbt")
+        return chapters, {"cover": chapters[0]["image"]} if chapters else {}
+    raise ValueError(f"不支持的格式：{ext}")
+
+
 @app.post("/api/import")
 async def import_book(file: UploadFile = File(...), author: str = ""):
-    """上传 TXT/MD/EPUB，服务端解析章节后入库。"""
-    data = await file.read()
-    name = Path(file.filename or "未命名").name
-    if "." not in name:
-        raise HTTPException(400, "缺少文件扩展名（支持 txt/md/epub）")
-    title, ext = name.rsplit(".", 1)
+    data = await file.read(MAX_UPLOAD + 1)
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(413, "单文件大小不得超过 64 MiB")
+    name = Path((file.filename or "").replace(chr(92), "/")).name
+    title, dot, ext = name.rpartition(".")
     title = title.strip() or "未命名"
     ext = ext.lower()
+    if not dot or ext not in SUPPORTED_FORMATS:
+        raise HTTPException(400, "支持 TXT、Markdown、EPUB、MOBI / AZW / AZW3、HTML、DOCX、PDF、CBZ / CBT / 图片 ZIP")
     try:
-        if ext == "epub":
-            chapters = parse_epub(data)
-            fmt = "epub"
-        elif ext in ("txt", "md", "markdown"):
-            chapters = parse_txt(data)
-            fmt = ext
-        else:
-            raise HTTPException(400, f"不支持的格式：{ext}（支持 txt/md/epub）")
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(422, f"解析失败：{e}")
+        chapters, metadata = await run_in_threadpool(_import_publication, ext, data, title)
+    except Exception as exc:
+        raise HTTPException(422, f"解析失败：{exc}") from exc
     if not chapters:
-        raise HTTPException(422, "未解析到正文内容")
+        raise HTTPException(422, "未解析到正文或图片")
+    book_title = metadata.get("title", title)
     lib = _load("library")
-    if _find_exact_title(lib, title):
+    if _find_exact_title(lib, book_title):
         raise HTTPException(409, "同名书籍已存在")
-    book = _new_book(title, author.strip(), f"import:{name}", fmt, "book", chapters)
+    book = _new_book(book_title, author.strip() or metadata.get("creator", ""), f"import:{name}", ext,
+                     "comic" if ext in {"zip", "cbz", "cbt"} else "book", chapters)
+    book.update({key: metadata[key] for key in ("pdf", "cover") if metadata.get(key)})
     lib["books"].append(book)
     _save("library", lib)
     return {
@@ -372,6 +549,47 @@ async def import_book(file: UploadFile = File(...), author: str = ""):
         "chapterCount": len(chapters),
         "sentenceCount": sum(len(_split_sentences(c["text"])) for c in chapters),
     }
+
+
+@app.post("/api/transfer")
+def create_transfer(request: Request):
+    now = time.monotonic()
+    tokens = request.app.state.transfer_tokens
+    for key in [key for key, expiry in tokens.items() if expiry < now]:
+        del tokens[key]
+    if len(tokens) >= 32:
+        raise HTTPException(429, "传书链接过多，请等已有链接过期")
+    token = secrets.token_urlsafe(24)
+    tokens[token] = now + 15 * 60
+    return {"token": token, "expiresIn": 900}
+
+
+@app.post("/api/transfer/import")
+async def transfer_import(request: Request, file: UploadFile = File(...), x_tingye_transfer: str = Header(default="")):
+    if request.app.state.transfer_tokens.get(x_tingye_transfer, 0) < time.monotonic():
+        raise HTTPException(403, "传书链接无效或已过期")
+    return await import_book(file)
+
+
+@app.patch("/api/books/{ref}")
+def update_book(ref: str, update: BookUpdate):
+    lib = _load("library")
+    book = _find(lib, ref)
+    if not book:
+        raise HTTPException(404, "未找到书籍")
+    for key, value in update.model_dump(exclude_none=True).items():
+        if key == "title":
+            value = value.strip()
+            duplicate = _find_exact_title(lib, value)
+            if not value or (duplicate and duplicate["id"] != book["id"]):
+                raise HTTPException(409, "书名为空或已存在")
+        book[key] = value.strip() if isinstance(value, str) else value
+    if update.finished:
+        book["progress"]["percent"] = 100
+    elif update.finished is False and book["progress"]["percent"] == 100:
+        book["progress"]["percent"] = min(99, round((book["progress"].get("page", 0) or 0) * 100 / max(1, len(book.get("chapters", [])))))
+    _save("library", lib)
+    return _book_summary(book)
 
 
 @app.post("/api/books/{ref}/progress")
@@ -387,9 +605,14 @@ def set_progress(ref: str, p: ProgressIn):
     if p.chapter is not None:
         b["progress"]["chapter"] = p.chapter
         b["readingPosition"]["chapter"] = p.chapter
+    if p.chapterIndex is not None:
+        b["readingPosition"]["chapterIndex"] = max(0, p.chapterIndex)
+    if p.sentence is not None:
+        b["readingPosition"]["sentence"] = max(0, p.sentence)
     if p.page is not None:
         b["progress"]["page"] = max(0, p.page)
     b["progress"]["updatedAt"] = _now()
+    b["lastReadAt"] = b["progress"]["updatedAt"]
     _save("library", lib)
     return _book_summary(b)
 
@@ -402,6 +625,8 @@ def set_listen_position(ref: str, pos: ListenPosIn):
     if not b:
         raise HTTPException(404, "未找到书籍")
     b["listeningPosition"] = {"chapter": pos.chapter, "sentence": max(0, pos.sentence)}
+    if pos.chapterIndex is not None:
+        b["listeningPosition"]["chapterIndex"] = max(0, pos.chapterIndex)
     _save("library", lib)
     return b["listeningPosition"]
 
@@ -465,7 +690,44 @@ def get_chapter(ref: str, index: int):
     if index < 0 or index >= len(chs):
         raise HTTPException(404, "章节不存在")
     c = chs[index]
-    return {"index": index, "title": c["title"], "sentences": _split_sentences(c["text"])}
+    result = {"index": index, "title": c["title"], "sentences": _split_sentences(c["text"])}
+    if c.get("html"):
+        result["html"] = safe_document(c["html"])
+    if is_image_data(c.get("image")):
+        result["image"] = c["image"]
+    if b.get("pdf"):
+        result["pdfPage"] = True
+    return result
+
+
+@app.get("/api/books/{ref}/comic-page/{index}")
+def get_comic_page(ref: str, index: int):
+    book = _find(_load("library"), ref)
+    chapters = book.get("chapters", []) if book else []
+    if not 0 <= index < len(chapters):
+        raise HTTPException(404, "漫画页面不存在")
+    image = chapters[index].get("image")
+    if not is_image_data(image):
+        raise HTTPException(404, "漫画图片不存在")
+    descriptor, encoded = image.split(",", 1)
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except ValueError as exc:
+        raise HTTPException(422, "漫画图片无效") from exc
+    return Response(data, media_type=descriptor[5:].split(";", 1)[0],
+                    headers={"Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/api/books/{ref}/pdf-page/{index}")
+def get_pdf_page(ref: str, index: int):
+    b = _find(_load("library"), ref)
+    if not b or not b.get("pdf") or not 0 <= index < len(b.get("chapters", [])):
+        raise HTTPException(404, "PDF 页面不存在")
+    try:
+        content = render_pdf_page(base64.b64decode(b["pdf"], validate=True), index)
+    except (ValueError, RuntimeError, IndexError) as exc:
+        raise HTTPException(422, "无法打开 PDF 页面") from exc
+    return Response(content, media_type="image/png", headers={"Cache-Control": "private, no-cache"})
 
 
 @app.get("/api/books/{ref}/search")
@@ -501,11 +763,15 @@ def search_book(ref: str, q: str):
 @app.get("/api/notes")
 def list_notes(book: str = "", kind: str = ""):
     ns = _load("notes")["notes"]
+    library = _load("library")
     if book.strip():
-        b = _find(_load("library"), book)
+        b = _find(library, book)
         if not b:
             return {"count": 0, "notes": []}
         ns = [n for n in ns if n.get("bookId") == b["id"]]
+    else:
+        visible = {b["id"] for b in library["books"] if not b.get("hidden")}
+        ns = [n for n in ns if n.get("bookId") in visible]
     if kind:
         ns = [n for n in ns if n.get("kind") == kind]
     ns = sorted(ns, key=lambda n: n.get("createdAt", ""), reverse=True)
@@ -529,11 +795,28 @@ def add_note(book: str, n: NoteIn):
         "quote": quote,
         "note": n.note.strip(),
         "kind": n.kind,
+        "color": n.color,
+        "style": n.style,
+        "chapterIndex": n.chapterIndex,
+        "sentence": n.sentence,
         "createdAt": _now(),
     }
     notes["notes"].append(item)
     _save("notes", notes)
     return item
+
+
+@app.patch("/api/notes/{note_id}")
+def update_note(note_id: str, note: NoteIn):
+    store = _load("notes")
+    existing = next((item for item in store["notes"] if item.get("id") == note_id), None)
+    if existing is None:
+        raise HTTPException(404, "未找到摘记")
+    if not note.quote.strip():
+        raise HTTPException(400, "引文不能为空")
+    existing.update(note.model_dump(exclude_none=True), updatedAt=_now())
+    _save("notes", store)
+    return existing
 
 
 @app.delete("/api/notes/{note_id}")
@@ -621,6 +904,47 @@ def session_end(ref: str):
     return s
 
 
+@app.post("/api/activity/{ref}")
+def record_activity(ref: str, activity: ActivityIn):
+    book = _find(_load("library"), ref)
+    if not book:
+        raise HTTPException(404, "未找到书籍")
+    store = _load("sessions")
+    if activity.tick in store.setdefault("ticks", []):
+        return {"ok": True}
+    active = any(not item.get("end") and item.get("bookId") == book["id"] for item in store["sessions"])
+    if active:
+        return {"ok": True}
+    now = _now()
+    record = next((item for item in reversed(store["sessions"])
+                   if item.get("tracked") and item.get("bookId") == book["id"]
+                   and item.get("kind") == activity.kind and item["start"][:10] == now[:10]), None)
+    if record is None:
+        record = {"id": "s_" + uuid.uuid4().hex[:12], "bookId": book["id"], "bookTitle": book["title"],
+                  "tracked": True, "kind": activity.kind, "start": now, "seconds": 0, "minutes": 0}
+        store["sessions"].append(record)
+    record["end"] = now
+    record["seconds"] += activity.seconds
+    record["minutes"] = round(record["seconds"] / 60, 2)
+    store["ticks"] = (store["ticks"] + [activity.tick])[-500:]
+    _save("sessions", store)
+    return {"ok": True}
+
+
+@app.get("/api/activity")
+def reading_activity(period: Literal["day", "week", "month", "year", "all"] = "week",
+                     kind: Literal["reading", "listening", "all"] = "all"):
+    today = datetime.now(timezone.utc).date()
+    start = {"day": today, "week": today - timedelta(days=6), "month": today.replace(day=1),
+             "year": today.replace(month=1, day=1), "all": date.min}[period]
+    visible = {b["id"] for b in _load("library")["books"] if not b.get("hidden")}
+    records = sorted((item for item in _load("sessions")["sessions"]
+                      if item.get("end") and item.get("bookId") in visible
+                      and (kind == "all" or item.get("kind", "reading") == kind)
+                      and _utc_day(item["start"]) >= start), key=lambda item: item["start"], reverse=True)
+    return {"sessions": records, "minutes": round(sum(item["minutes"] for item in records), 2)}
+
+
 def _utc_day(iso: str) -> date:
     dt = datetime.fromisoformat(iso)
     if dt.tzinfo is not None:
@@ -629,7 +953,9 @@ def _utc_day(iso: str) -> date:
 
 
 def _stats_core():
-    done = [s for s in _load("sessions")["sessions"] if s.get("end")]
+    visible = {b["id"] for b in _load("library")["books"] if not b.get("hidden")}
+    done = [s for s in _load("sessions")["sessions"]
+            if s.get("end") and s.get("bookId") in visible and s.get("kind", "reading") == "reading"]
     today = datetime.now(timezone.utc).date()
     days = {_utc_day(s["start"]) for s in done if s.get("start")}
     streak, d = 0, today if today in days else today - timedelta(days=1)
@@ -700,85 +1026,129 @@ def backup_export():
     }
 
 
-@app.post("/api/backup/import")
-async def backup_import(file: UploadFile = File(...)):
-    """恢复前校验 format；只替换同名书籍，其余保留（tingye 快照语义）。"""
-    try:
-        payload = json.loads((await file.read()).decode("utf-8"))
-    except Exception:
-        raise HTTPException(422, "备份文件不是合法 JSON")
-    if not isinstance(payload, dict) or payload.get("format") != BACKUP_FORMAT:
-        raise HTTPException(422, f"备份格式不匹配（需要 {BACKUP_FORMAT}）")
+def _backup_rows(payload, key, field):
+    section = payload.get(key, {})
+    if not isinstance(section, dict) or not isinstance(section.get(field, []), list):
+        raise ValueError("备份字段格式无效")
+    return section.get(field, [])
 
-    lib_in = payload.get("library")
-    if lib_in is not None and not isinstance(lib_in, dict):
-        raise HTTPException(422, "备份中 library 字段格式无效")
-    incoming = (lib_in or {}).get("books", [])
-    if not isinstance(incoming, list):
-        raise HTTPException(422, "备份中 books 字段必须为列表")
 
+def _stage_restore(payload):
+    incoming = _backup_rows(payload, "library", "books")
     lib = _load("library")
+    notes = _load("notes")
+    sessions = _load("sessions")
+    meta = _load("meta")
+    goal = payload.get("meta", {})
+    if not isinstance(goal, dict):
+        raise ValueError("备份设置格式无效")
+    if "goalMinutes" in goal:
+        meta["goalMinutes"] = max(1, min(1440, int(goal["goalMinutes"])))
+    by_title = {b["title"].strip().casefold(): b for b in lib["books"]}
+    used_ids = {b["id"] for b in lib["books"]}
     replaced = []
-    by_title = {b["title"].strip().lower(): b for b in lib["books"]}
-    id_map: dict[str, str] = {}
-
-    for raw_nb in incoming:
-        if not isinstance(raw_nb, dict) or not str(raw_nb.get("title", "")).strip():
-            raise HTTPException(422, "备份中包含缺少书名的无效条目")
-        nb = _normalize_book(raw_nb)
-        old_incoming_id = nb["id"]
-        key = nb["title"].lower()
+    id_map = {}
+    imported_ids = set()
+    for raw in incoming:
+        if not isinstance(raw, dict) or not isinstance(raw.get("title"), str) or not raw["title"].strip():
+            raise ValueError("备份包含缺少书名的条目")
+        book = _normalize_book(raw)
+        source_id = book["id"]
+        if source_id in imported_ids:
+            raise ValueError("备份包含重复书籍标识")
+        imported_ids.add(source_id)
+        key = book["title"].casefold()
         old = by_title.get(key)
         if old:
-            nb["id"] = old["id"]  # 保留原 id，笔记仍挂得住
-            id_map[old_incoming_id] = old["id"]
-            lib["books"] = [nb if x["id"] == old["id"] else x for x in lib["books"]]
-            by_title[key] = nb
-            replaced.append(nb["title"])
+            book["id"] = old["id"]
+            lib["books"][lib["books"].index(old)] = book
         else:
-            lib["books"].append(nb)
-            by_title[key] = nb
-            replaced.append(nb["title"] + "（新增）")
-    _save("library", lib)
+            if source_id in used_ids or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", source_id):
+                book["id"] = "b_" + uuid.uuid4().hex[:12]
+            lib["books"].append(book)
+        id_map[source_id] = book["id"]
+        by_title[key] = book
+        used_ids.add(book["id"])
+        replaced.append(book["title"] if old else book["title"] + "（新增）")
 
-    if isinstance(payload.get("notes"), dict) and isinstance(payload["notes"].get("notes"), list):
-        cur_notes = _load("notes")
-        by_nid = {n["id"]: n for n in cur_notes["notes"] if isinstance(n, dict) and n.get("id")}
-        for n in payload["notes"]["notes"]:
-            if not isinstance(n, dict):
+    for kind, target, prefix in (("notes", notes, "n_"), ("sessions", sessions, "s_")):
+        by_id = {row["id"]: row for row in target[kind] if isinstance(row, dict) and row.get("id")}
+        for row in _backup_rows(payload, kind, kind):
+            if not isinstance(row, dict) or not isinstance(row.get("bookId"), str):
+                raise ValueError("摘记或会话的书籍标识无效")
+            item = dict(row, bookId=id_map.get(row["bookId"], row["bookId"]))
+            if item["bookId"] not in used_ids:
                 continue
-            item = dict(n)
-            if item.get("bookId") in id_map:
-                item["bookId"] = id_map[item["bookId"]]
-            nid = item.get("id") or ("n_" + uuid.uuid4().hex[:12])
-            item["id"] = nid
-            by_nid[nid] = item
-        cur_notes["notes"] = list(by_nid.values())
-        _save("notes", cur_notes)
+            if kind == "notes":
+                if not isinstance(item.get("quote"), str):
+                    raise ValueError("摘记引文格式无效")
+                for field in ("chapter", "note", "bookTitle", "createdAt"):
+                    item[field] = str(item.get(field) or "")
+                item["kind"] = "bookmark" if item.get("kind") == "bookmark" else "highlight"
+            else:
+                datetime.fromisoformat(item["start"])
+                if item.get("end"):
+                    datetime.fromisoformat(item["end"])
+                item["minutes"] = max(0, min(float(item.get("minutes", 0)), 1440))
+                if item.get("tracked"):
+                    item["seconds"] = max(0, int(item.get("seconds", 0)))
+            item["id"] = str(row.get("id") or (prefix + uuid.uuid4().hex[:12]))
+            if item["id"] in by_id and by_id[item["id"]]["bookId"] != item["bookId"]:
+                item["id"] = prefix + uuid.uuid4().hex[:12]
+            by_id[item["id"]] = item
+        target[kind] = list(by_id.values())
+    return {"library": lib, "notes": notes, "sessions": sessions, "meta": meta}, replaced
 
-    if isinstance(payload.get("sessions"), dict) and isinstance(payload["sessions"].get("sessions"), list):
-        cur_ss = _load("sessions")
-        by_sid = {s["id"]: s for s in cur_ss["sessions"] if isinstance(s, dict) and s.get("id")}
-        for s in payload["sessions"]["sessions"]:
-            if not isinstance(s, dict):
-                continue
-            item = dict(s)
-            if item.get("bookId") in id_map:
-                item["bookId"] = id_map[item["bookId"]]
-            sid = item.get("id") or ("s_" + uuid.uuid4().hex[:12])
-            item["id"] = sid
-            by_sid[sid] = item
-        cur_ss["sessions"] = list(by_sid.values())
-        _save("sessions", cur_ss)
 
-    if isinstance(payload.get("meta"), dict):
-        cur_meta = _load("meta")
-        cur_meta.update(payload["meta"])
-        if "goalMinutes" in cur_meta:
-            cur_meta["goalMinutes"] = max(1, min(1440, int(cur_meta["goalMinutes"])))
-        _save("meta", cur_meta)
+def _commit_restore(changes):
+    # Serialize every replacement before publishing changes. Readers and other
+    # writers share the backup gate for the duration of a restore.
+    directory = _data_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    staged = {}
+    published = []
+    previous = {}
+    try:
+        for kind, value in changes.items():
+            path = directory / FILES[kind]
+            previous[path] = path.read_bytes() if path.exists() else None
+            temp = directory / f".{path.name}.{uuid.uuid4().hex}.tmp"
+            staged[path] = temp
+            with temp.open("w", encoding="utf-8") as stream:
+                json.dump(value, stream, ensure_ascii=False, indent=2, allow_nan=False)
+        for path, temp in staged.items():
+            temp.replace(path)
+            published.append(path)
+    except Exception:
+        for path in reversed(published):
+            if previous[path] is None:
+                path.unlink(missing_ok=True)
+            else:
+                rollback = staged[path]
+                rollback.write_bytes(previous[path])
+                rollback.replace(path)
+        raise
+    finally:
+        for temp in staged.values():
+            temp.unlink(missing_ok=True)
 
-    return {"ok": True, "replaced": replaced, "count": len(incoming)}
+
+@app.post("/api/backup/import")
+async def backup_import(file: UploadFile = File(...)):
+    raw = await file.read(MAX_UPLOAD * 4 + 1)
+    if len(raw) > MAX_UPLOAD * 4:
+        raise HTTPException(413, "备份文件不得超过 256 MiB")
+    try:
+        payload = await run_in_threadpool(decode_backup, raw)
+        if not isinstance(payload, dict):
+            raise ValueError("备份顶层格式无效")
+        if payload.get("format") != BACKUP_FORMAT:
+            payload = await run_in_threadpool(convert_native_backup, payload, parse_epub)
+        changes, replaced = await run_in_threadpool(_stage_restore, payload)
+        await run_in_threadpool(_commit_restore, changes)
+    except (TypeError, ValueError, KeyError, IndexError, OverflowError, AttributeError, zipfile.BadZipFile, ET.ParseError) as exc:
+        raise HTTPException(422, f"无法读取备份：{exc}") from exc
+    return {"ok": True, "replaced": replaced, "count": len(replaced)}
 
 
 # ---------- 静态前端 ----------

@@ -397,6 +397,50 @@ class TestStudioAPI(unittest.TestCase):
         code, act2 = self._req("/api/sessions/active")
         self.assertEqual(act2["count"], 0)
 
+    def test_native_snapshot_preserves_reading_and_listening_anchors(self):
+        import lzfse
+
+        book_id = "native_" + uuid.uuid4().hex
+        title = f"原生快照 {book_id}"
+        packet = {
+            "format": "tingye-backup",
+            "version": 2,
+            "book": {"id": book_id, "title": title, "format": "TXT",
+                     "chapters": [{"title": "同名章节", "text": "第一句。第二句。"},
+                                  {"title": "同名章节", "text": "最后一句。"}]},
+            "progress": {"chapter": 0, "position": 1, "updatedAt": 1700000000000},
+        }
+        entry = {
+            "packet": packet,
+            "listeningProgress": {"chapter": 1, "position": 0},
+            "bookmarks": [{"id": "bookmark_" + book_id, "chapter": 0, "position": 1, "excerpt": "第二句。"}],
+        }
+        header = {"format": "tingye-icloud-stream", "version": 2, "owner": "guest", "bookIDs": [book_id]}
+
+        def frame(data):
+            return len(data).to_bytes(8, "little") + data
+
+        stream = (b"TINGYE-BOOKS-2\n" + frame(json.dumps(header).encode())
+                  + frame(lzfse.compress(json.dumps(entry).encode())))
+        body, content_type = _multipart("file", "native.tybackup", stream)
+        code, result = self._req("/api/backup/import", "POST", body, {"Content-Type": content_type})
+        self.assertEqual(code, 200, result)
+        self.assertEqual(result["count"], 1)
+        code, book = self._req(f"/api/books/{book_id}")
+        self.assertEqual(code, 200)
+        self.assertEqual(book["readingPosition"], {"chapter": "同名章节", "chapterIndex": 0, "sentence": 1})
+        self.assertEqual(book["listeningPosition"], {"chapter": "同名章节", "chapterIndex": 1, "sentence": 0})
+        _, notes = self._req(f"/api/notes?book={book_id}")
+        self.assertEqual(notes["notes"][0]["quote"], "第二句。")
+
+        invalid = {"format": "tingye-backup-v1", "library": {"books": [{"title": "无效快照书籍"}]},
+                   "meta": {"goalMinutes": "无效"}}
+        body, content_type = _multipart("file", "invalid.json", json.dumps(invalid).encode())
+        code, _ = self._req("/api/backup/import", "POST", body, {"Content-Type": content_type})
+        self.assertEqual(code, 422)
+        _, books = self._req("/api/books")
+        self.assertNotIn("无效快照书籍", {item["title"] for item in books["books"]})
+
 
 class TestRepoConsistency(unittest.TestCase):
     def test_json_and_toml_valid_and_versions_synced(self):

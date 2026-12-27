@@ -5,22 +5,39 @@
 | 方式 | 说明 | 安装/访问 |
 |---|---|---|
 | **Mistral Vibe 插件** | 书库/摘记/阅读统计 skills + 暖纸设计系统 knowledge | 复制 `plugin/tingye-reader/` 到 `~/.vibe/plugins/`，或 `vibe plugin install <本仓库 git 地址>` |
-| **Web App（GitHub Pages）** | 暖纸风格五屏 UI（书房/书库/阅读/摘记/我的），开箱即用 | `https://shatianrui.github.io/tingye-vibe-app/` |
+| **Web App（GitHub Pages）** | 静态浏览器界面，含本地演示书库 | `https://shatianrui.github.io/tingye-vibe-app/` |
 | **Mistral Studio App（已 publish 到 Vibe 目录）✅** | 全栈 app（FastAPI 同时伺服暖纸前端 + `/api/*`），已部署并发布到 Vibe App Catalog（entry `01a2abfe-65dd-759b-978f-a59d83acc293`，workspace 可见） | https://a3767222-tingye-app-production-89e28c45-d370-4aa5-80c7-de46b98f.apps.mistral.run/ （登录后访问），Vibe Work 应用目录可见，详见 `docs/DEPLOY.md` |
 
 设计资产：`docs/DESIGN.md`（设计总稿）、`docs/tokens.json`（机器可读令牌，含日/夜色板、圆角、间距、8 色阅读纸）。
 
 ## 功能
 
-- 书房首页：续读卡（陶土进度条）+ 今日统计（StatBlock 三联）+ 今日一句 + 专注会话启停
-- 书库：添加/导入（TXT/Markdown/EPUB）/搜索/隐藏/删除书籍、阅读进度（百分比/章节/页码）、**读听位置分离**（章+句协议，沿用 tingye）
-- 阅读与听书：8 色阅读纸、字号/行距、目录、前后翻章、书内搜索（200 命中上限）、句子摘记、Web Speech 逐句跟读（倍速/睡眠定时/迷你播放器）
-- 摘记：划线/书签（章节+引文+笔记），Markdown 导出
-- 我的与统计：今日/本周/累计分钟、连续天数、每日目标、月历热力格（纯阅读会话口径）、JSON 快照备份导出/恢复
+- **书库**：开屏恢复上次阅读。书籍与漫画独立筛选、排序和切换列表／网格，支持分组、隐藏、详情和读完标记。
+- **导入与传书**：TXT、EPUB、MOBI／AZW／AZW3、HTML、Markdown、DOCX、PDF、CBZ／CBT／图片 ZIP。支持多文件导入、逐项结果、文件链接、WebDAV、OPDS 1／2 和 15 分钟 WiFi 上传链接。SMB 共享可先挂载到操作系统，再通过文件选择器导入。
+- **阅读**：连续滚动、分页、原书图文、PDF 与漫画原页缩放、目录、书内搜索、独立纸色、字号、行距和本地字体导入。原书图文保留图片与常见 HTML 结构，正文使用听页排版。扫描 PDF 可以阅读原页，朗读需要文本层。
+- **听书**：独立读听位置、逐句朗读、跳句、独立目录、跟读、变速、定时和迷你播放器。支持浏览器系统声音、智谱 GLM、MiniMax、Azure、ElevenLabs、Gemini 和 OpenAI 兼容服务。云语音由浏览器直连，依赖服务侧 CORS；密钥只保留在当前标签页内存。
+- **摘记与统计**：按书查看划线、笔记与书签，支持定位原文及 Markdown 导出。阅读与听书分别计时，提供月历、目标、专注会话、分时段记录和 CSV 导出。
+- **备份与隐私**：网页整库快照可导出与合并恢复。可导入 iOS 的 JSON 单书包、旧版 iCloud JSON 快照和新版 LZFSE 整库 `.tybackup`。同一部署中的浏览器共享服务器书库及读听位置。
 
-## 设计系统（暖纸 · Warm Paper）
+## 外观
 
-纸 `#FAF9F5` / 墨 `#191817` / 发丝线 `#E6E3D9` / **陶土 `#D97757`（唯一品牌色，每屏 ≤2 处面）**；宋体标题 + 系统体控件 + 等宽数字；圆角 14/16/10/8；间距 4–48；先发丝线后阴影；动效 pressSpring(0.32/0.86)。完整规范见 `docs/` 与插件 knowledge `warmpaper-design-system`。
+对照 [tingye-ios 源码](https://github.com/shatianrui/tingye-ios/blob/ec1e1b61b24d4afee46ad40fabfd1fb40455d3f7/Tingye/Theme.swift) 迁移 12 套外观。
+
+| 系列 | 主题 |
+| --- | --- |
+| 基础 | 赤陶书刊、苔庭、铅字、夜航 |
+| 精品 | 波尔多、凡尔赛、塞纳河、午夜巴黎 |
+| 漫画 | 热血少年、少女星光、暗夜推理、波普涂鸦 |
+
+夜航、午夜巴黎、暗夜推理固定深色。其他主题可选择日间、夜间或跟随系统。阅读纸可独立选择或跟随主题，支持浅纸常亮和旧网页纸色设置。
+
+## 网页运行范围
+
+完整功能使用 Studio 或本地 FastAPI 服务。静态页面以浏览器存储运行演示书库，可以导入 TXT 和 Markdown 文本。后端单文件导入上限 64 MiB，备份上限 256 MiB。
+
+如需网页书库锁，为部署配置私有环境变量 `TINGYE_APP_PASSWORD`，然后通过「我的 → 锁定书库」锁定当前浏览器。开启书库锁时，上传令牌仍可用于仅上传的页面。Studio 的外部访问仍受其登录网关控制。
+
+iCloud 自动同步、Face ID／Touch ID、原生 Readium 排版引擎与 iOS 原生系统集成属于 iOS 版本。网页端的媒体按键、后台朗读和远程文件访问受设备浏览器与服务配置约束。
 
 ## 本地运行
 
