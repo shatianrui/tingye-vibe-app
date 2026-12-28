@@ -125,6 +125,19 @@
   .reader-paper p:hover{background:rgba(217,119,87,.07);}
   .reader-paper p.marked{text-decoration:underline; text-decoration-color:var(--clay); text-underline-offset:4px;}
   .reader-paper p.follow{background:var(--clay-soft); border-radius:2px; box-shadow:0 0 0 2px var(--clay-soft);}
+  /* 点按翻页区（legado / 微信读书口径）：纸面左右边缘轻点上/下一屏，中间留给句子摘记 */
+  .reader-paper{position:relative;}
+  .tap-zone{position:absolute; top:56px; bottom:120px; width:44px; z-index:3; cursor:pointer;
+    -webkit-tap-highlight-color:transparent; user-select:none;}
+  .tap-zone.left{left:0;}
+  .tap-zone.right{right:0;}
+  .tap-zone::after{position:absolute; top:50%; transform:translateY(-50%); font-size:20px;
+    color:var(--rp-secondary,#86816F); opacity:0; transition:opacity .2s ease-out; pointer-events:none;}
+  .tap-zone.left::after{content:"‹"; left:10px;}
+  .tap-zone.right::after{content:"›"; right:10px;}
+  .tap-zone:hover::after,.tap-zone:active::after{opacity:.85;}
+  .reader-paper.media .tap-zone{display:none;}
+  body.reader-focus .tap-zone::after{opacity:.4;}
   .reader-pager{display:flex; justify-content:space-between; gap:var(--s3); margin-top:var(--s5);}
   .reader-bar{position:fixed; left:0; right:0; bottom:0; background:var(--surface); border-top:.5px solid var(--line);
     padding:var(--s3) var(--s5); z-index:10; box-shadow:0 -4px 16px rgba(0,0,0,.05);}
@@ -349,6 +362,7 @@
       <div class="reader-nav">
         <button class="icon-btn" id="btnReaderBack" aria-label="返回书库">‹</button>
         <span class="ch-title" id="readerTitle">—</span>
+        <button class="icon-btn" id="btnFocus" aria-label="沉浸阅读" title="沉浸阅读（隐藏工具栏）">◐</button>
         <button class="icon-btn" id="btnListen" aria-label="从此处听">🔊</button>
       </div>
       <div class="reader-paper" id="readerPaper">
@@ -358,6 +372,8 @@
           <button class="btn btn-secondary" id="btnPrevCh">‹ 上一章</button>
           <button class="btn btn-secondary" id="btnNextCh">下一章 ›</button>
         </div>
+        <div class="tap-zone left" id="zonePrev" title="上一屏（←）" aria-hidden="true"></div>
+        <div class="tap-zone right" id="zoneNext" title="下一屏（→）" aria-hidden="true"></div>
       </div>
       <div class="hint" style="text-align:center; margin-top:var(--s3);">点击任意句子可创建划线、书签或笔记</div>
     </div>
@@ -1160,6 +1176,7 @@ function renderCurrentContent(position = 0){
     decorateNotes();
   }
   showReaderPosition();
+  $('#readerPaper').classList.toggle('media', Boolean(data.image || data.pdfPage));
   if (S.tab === 'reader') {
     S.ignoreScrollUntil = performance.now() + 350;
     const target = position && $(`p[data-si="${position}"]`);
@@ -1281,6 +1298,42 @@ async function turnReader(delta){
 }
 $('#btnPrevCh').onclick = () => turnReader(-1);
 $('#btnNextCh').onclick = () => turnReader(1);
+/* 阅读器手感（legado / koodo-reader / epub.js 口径）：点按翻页区 + 键盘翻页 + 边界续章 */
+function flipReader(delta){
+  const c = S.cur;
+  if (!c?.data || S.tab !== 'reader') return;
+  if ($('#sheet').classList.contains('show')) return;
+  const media = c.data.image || c.data.pdfPage;
+  const rtl = c.book.type === 'comic' && comicMode(c.book) === 'rtl';
+  const d = rtl ? -delta : delta;
+  if (media || S.settings.readerMode === 'page' || S.settings.readerMode === 'original') { turnReader(d); return; }
+  const max = document.documentElement.scrollHeight - window.innerHeight;
+  if (d > 0 && max - window.scrollY < 8) { turnReader(1); return; }
+  if (d < 0 && window.scrollY < 8) {
+    if (c.chapterIndex > 0) {
+      const pos = Math.max(0, (c.chapters[c.chapterIndex - 1]?.sentences || 1) - 1);
+      loadChapter(c.chapterIndex - 1, { position: pos });
+    }
+    return;
+  }
+  window.scrollBy({ top: d * Math.max(240, window.innerHeight - 90), behavior: 'smooth' });
+}
+$('#zonePrev').onclick = () => flipReader(-1);
+$('#zoneNext').onclick = () => flipReader(1);
+$('#btnFocus').onclick = () => {
+  const on = document.body.classList.toggle('reader-focus');
+  $('#showReaderTools').classList.toggle('hidden', !on);
+  if (!on) toast('已恢复阅读工具');
+};
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'Escape') { if ($('#sheet').classList.contains('show')) { closeSheet(); e.preventDefault(); } return; }
+  const tag = e.target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target.isContentEditable) return;
+  if (S.tab !== 'reader' || !S.cur?.data) return;
+  if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') { e.preventDefault(); flipReader(1); }
+  else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); flipReader(-1); }
+});
 function noteAtParagraph(event){
   const paragraph = event.target.closest('p[data-si]');
   if (!paragraph || !S.cur) return;
